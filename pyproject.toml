@@ -1,8 +1,11 @@
 [project]
-name = "rag-system"
+name = "rag-app"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
-
+dependencies = [
+  "fastapi", "uvicorn[standard]", "pydantic",
+  "langchain", "langchain-community", "langchain-openai",
+  "chromadb", "rank-bm25", "sentence-transformers", "cohere",
+]
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "pytest-asyncio", "ruff", "ragas", "httpx"]
