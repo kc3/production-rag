@@ -1,16 +1,32 @@
 name: deploy
+
+# Runs only after the ci workflow finishes on main. Deploy never starts
+# for a push whose tests failed.
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
+
 permissions:
   id-token: write   # required for OIDC
   contents: read
+  actions: read     # lets this job read the triggering CI run
+
 jobs:
   deploy:
+    # Skip unless CI passed on a direct push to main (not a PR or a fork branch).
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
-    environment: prod
+    environment: prod   # add required reviewers on this environment for a manual approval gate
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Deploy the exact commit that CI tested, not whatever main points to now.
+          ref: ${{ github.event.workflow_run.head_sha }}
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
