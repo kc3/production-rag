@@ -1,32 +1,36 @@
 name: deploy
 
-# Runs only after the ci workflow finishes on main. Deploy never starts
-# for a push whose tests failed.
+# Manual only. Start a deploy from the Actions tab or with `gh workflow run deploy`
+# after checking that CI is green on main. This is the approval step; the free
+# GitHub plan doesn't support required reviewers on private repos.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   id-token: write   # required for OIDC
   contents: read
-  actions: read     # lets this job read the triggering CI run
+  actions: read     # lets the job check CI status for this commit
 
 jobs:
   deploy:
-    # Skip unless CI passed on a direct push to main (not a PR or a fork branch).
-    if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main'
+    # Only deploy from main.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: prod   # add required reviewers on this environment for a manual approval gate
+    environment: prod
     steps:
       - uses: actions/checkout@v4
-        with:
-          # Deploy the exact commit that CI tested, not whatever main points to now.
-          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Require a successful CI run for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].conclusion')
+          echo "CI conclusion for $GITHUB_SHA: $conclusion"
+          if [ "$conclusion" != "success" ]; then
+            echo "Refusing to deploy: CI has not passed on this commit."
+            exit 1
+          fi
+
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
