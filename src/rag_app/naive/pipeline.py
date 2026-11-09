@@ -1,0 +1,1 @@
+# embed → store → query → prompt, no framework

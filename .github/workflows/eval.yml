@@ -1,0 +1,17 @@
+name: eval
+on:
+  pull_request:
+    paths: ["src/rag_app/**", "eval/**"]
+jobs:
+  ragas:
+    runs-on: ubuntu-latest
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json
+      - run: python eval/check_regression.py --baseline eval/baseline.json --results eval/results.json --tolerance 0.05
