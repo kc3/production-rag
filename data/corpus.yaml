@@ -1,0 +1,273 @@
+# 10-K corpus manifest. Ingest reads only this file.
+# Locked 2026-11-26: 10 companies x FY2023-2025, original 10-Ks only.
+filings:
+  - ticker: AAPL
+    company: "Apple Inc."
+    cik: 320193
+    fiscal_year: 2023
+    period_end: "2023-09-30"
+    filed: "2023-11-03"
+    accession: "0000320193-23-000106"
+    url: "https://www.sec.gov/Archives/edgar/data/320193/000032019323000106/aapl-20230930.htm"
+    sha256: null
+  - ticker: AAPL
+    company: "Apple Inc."
+    cik: 320193
+    fiscal_year: 2024
+    period_end: "2024-09-28"
+    filed: "2024-11-01"
+    accession: "0000320193-24-000123"
+    url: "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm"
+    sha256: null
+  - ticker: AAPL
+    company: "Apple Inc."
+    cik: 320193
+    fiscal_year: 2025
+    period_end: "2025-09-27"
+    filed: "2025-10-31"
+    accession: "0000320193-25-000079"
+    url: "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm"
+    sha256: null
+  - ticker: MSFT
+    company: "MICROSOFT CORP"
+    cik: 789019
+    fiscal_year: 2023
+    period_end: "2023-06-30"
+    filed: "2023-07-27"
+    accession: "0000950170-23-035122"
+    url: "https://www.sec.gov/Archives/edgar/data/789019/000095017023035122/msft-20230630.htm"
+    sha256: null
+  - ticker: MSFT
+    company: "MICROSOFT CORP"
+    cik: 789019
+    fiscal_year: 2024
+    period_end: "2024-06-30"
+    filed: "2024-07-30"
+    accession: "0000950170-24-087843"
+    url: "https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm"
+    sha256: null
+  - ticker: MSFT
+    company: "MICROSOFT CORP"
+    cik: 789019
+    fiscal_year: 2025
+    period_end: "2025-06-30"
+    filed: "2025-07-30"
+    accession: "0000950170-25-100235"
+    url: "https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"
+    sha256: null
+  - ticker: NVDA
+    company: "NVIDIA CORP"
+    cik: 1045810
+    fiscal_year: 2023
+    period_end: "2023-01-29"
+    filed: "2023-02-24"
+    accession: "0001045810-23-000017"
+    url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581023000017/nvda-20230129.htm"
+    sha256: null
+  - ticker: NVDA
+    company: "NVIDIA CORP"
+    cik: 1045810
+    fiscal_year: 2024
+    period_end: "2024-01-28"
+    filed: "2024-02-21"
+    accession: "0001045810-24-000029"
+    url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581024000029/nvda-20240128.htm"
+    sha256: null
+  - ticker: NVDA
+    company: "NVIDIA CORP"
+    cik: 1045810
+    fiscal_year: 2025
+    period_end: "2025-01-26"
+    filed: "2025-02-26"
+    accession: "0001045810-25-000023"
+    url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm"
+    sha256: null
+  - ticker: AMZN
+    company: "AMAZON COM INC"
+    cik: 1018724
+    fiscal_year: 2023
+    period_end: "2023-12-31"
+    filed: "2024-02-02"
+    accession: "0001018724-24-000008"
+    url: "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000008/amzn-20231231.htm"
+    sha256: null
+  - ticker: AMZN
+    company: "AMAZON COM INC"
+    cik: 1018724
+    fiscal_year: 2024
+    period_end: "2024-12-31"
+    filed: "2025-02-07"
+    accession: "0001018724-25-000004"
+    url: "https://www.sec.gov/Archives/edgar/data/1018724/000101872425000004/amzn-20241231.htm"
+    sha256: null
+  - ticker: AMZN
+    company: "AMAZON COM INC"
+    cik: 1018724
+    fiscal_year: 2025
+    period_end: "2025-12-31"
+    filed: "2026-02-06"
+    accession: "0001018724-26-000004"
+    url: "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000004/amzn-20251231.htm"
+    sha256: null
+  - ticker: GOOGL
+    company: "Alphabet Inc."
+    cik: 1652044
+    fiscal_year: 2023
+    period_end: "2023-12-31"
+    filed: "2024-01-31"
+    accession: "0001652044-24-000022"
+    url: "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000022/goog-20231231.htm"
+    sha256: null
+  - ticker: GOOGL
+    company: "Alphabet Inc."
+    cik: 1652044
+    fiscal_year: 2024
+    period_end: "2024-12-31"
+    filed: "2025-02-05"
+    accession: "0001652044-25-000014"
+    url: "https://www.sec.gov/Archives/edgar/data/1652044/000165204425000014/goog-20241231.htm"
+    sha256: null
+  - ticker: GOOGL
+    company: "Alphabet Inc."
+    cik: 1652044
+    fiscal_year: 2025
+    period_end: "2025-12-31"
+    filed: "2026-02-05"
+    accession: "0001652044-26-000018"
+    url: "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000018/goog-20251231.htm"
+    sha256: null
+  - ticker: META
+    company: "Meta Platforms, Inc."
+    cik: 1326801
+    fiscal_year: 2023
+    period_end: "2023-12-31"
+    filed: "2024-02-02"
+    accession: "0001326801-24-000012"
+    url: "https://www.sec.gov/Archives/edgar/data/1326801/000132680124000012/meta-20231231.htm"
+    sha256: null
+  - ticker: META
+    company: "Meta Platforms, Inc."
+    cik: 1326801
+    fiscal_year: 2024
+    period_end: "2024-12-31"
+    filed: "2025-01-30"
+    accession: "0001326801-25-000017"
+    url: "https://www.sec.gov/Archives/edgar/data/1326801/000132680125000017/meta-20241231.htm"
+    sha256: null
+  - ticker: META
+    company: "Meta Platforms, Inc."
+    cik: 1326801
+    fiscal_year: 2025
+    period_end: "2025-12-31"
+    filed: "2026-01-29"
+    accession: "0001628280-26-003942"
+    url: "https://www.sec.gov/Archives/edgar/data/1326801/000162828026003942/meta-20251231.htm"
+    sha256: null
+  - ticker: JPM
+    company: "JPMORGAN CHASE & CO"
+    cik: 19617
+    fiscal_year: 2023
+    period_end: "2023-12-31"
+    filed: "2024-02-16"
+    accession: "0000019617-24-000225"
+    url: "https://www.sec.gov/Archives/edgar/data/19617/000001961724000225/jpm-20231231.htm"
+    sha256: null
+  - ticker: JPM
+    company: "JPMORGAN CHASE & CO"
+    cik: 19617
+    fiscal_year: 2024
+    period_end: "2024-12-31"
+    filed: "2025-02-14"
+    accession: "0000019617-25-000270"
+    url: "https://www.sec.gov/Archives/edgar/data/19617/000001961725000270/jpm-20241231.htm"
+    sha256: null
+  - ticker: JPM
+    company: "JPMORGAN CHASE & CO"
+    cik: 19617
+    fiscal_year: 2025
+    period_end: "2025-12-31"
+    filed: "2026-02-13"
+    accession: "0001628280-26-008131"
+    url: "https://www.sec.gov/Archives/edgar/data/19617/000162828026008131/jpm-20251231.htm"
+    sha256: null
+  - ticker: JNJ
+    company: "JOHNSON & JOHNSON"
+    cik: 200406
+    fiscal_year: 2023
+    period_end: "2023-12-31"
+    filed: "2024-02-16"
+    accession: "0000200406-24-000013"
+    url: "https://www.sec.gov/Archives/edgar/data/200406/000020040624000013/jnj-20231231.htm"
+    sha256: null
+  - ticker: JNJ
+    company: "JOHNSON & JOHNSON"
+    cik: 200406
+    fiscal_year: 2024
+    period_end: "2024-12-29"
+    filed: "2025-02-13"
+    accession: "0000200406-25-000038"
+    url: "https://www.sec.gov/Archives/edgar/data/200406/000020040625000038/jnj-20241229.htm"
+    sha256: null
+  - ticker: JNJ
+    company: "JOHNSON & JOHNSON"
+    cik: 200406
+    fiscal_year: 2025
+    period_end: "2025-12-28"
+    filed: "2026-02-11"
+    accession: "0000200406-26-000016"
+    url: "https://www.sec.gov/Archives/edgar/data/200406/000020040626000016/jnj-20251228.htm"
+    sha256: null
+  - ticker: CVX
+    company: "CHEVRON CORP"
+    cik: 93410
+    fiscal_year: 2023
+    period_end: "2023-12-31"
+    filed: "2024-02-26"
+    accession: "0000093410-24-000013"
+    url: "https://www.sec.gov/Archives/edgar/data/93410/000009341024000013/cvx-20231231.htm"
+    sha256: null
+  - ticker: CVX
+    company: "CHEVRON CORP"
+    cik: 93410
+    fiscal_year: 2024
+    period_end: "2024-12-31"
+    filed: "2025-02-21"
+    accession: "0000093410-25-000009"
+    url: "https://www.sec.gov/Archives/edgar/data/93410/000009341025000009/cvx-20241231.htm"
+    sha256: null
+  - ticker: CVX
+    company: "CHEVRON CORP"
+    cik: 93410
+    fiscal_year: 2025
+    period_end: "2025-12-31"
+    filed: "2026-02-24"
+    accession: "0000093410-26-000078"
+    url: "https://www.sec.gov/Archives/edgar/data/93410/000009341026000078/cvx-20251231.htm"
+    sha256: null
+  - ticker: WMT
+    company: "Walmart Inc."
+    cik: 104169
+    fiscal_year: 2023
+    period_end: "2023-01-31"
+    filed: "2023-03-17"
+    accession: "0000104169-23-000020"
+    url: "https://www.sec.gov/Archives/edgar/data/104169/000010416923000020/wmt-20230131.htm"
+    sha256: null
+  - ticker: WMT
+    company: "Walmart Inc."
+    cik: 104169
+    fiscal_year: 2024
+    period_end: "2024-01-31"
+    filed: "2024-03-15"
+    accession: "0000104169-24-000056"
+    url: "https://www.sec.gov/Archives/edgar/data/104169/000010416924000056/wmt-20240131.htm"
+    sha256: null
+  - ticker: WMT
+    company: "Walmart Inc."
+    cik: 104169
+    fiscal_year: 2025
+    period_end: "2025-01-31"
+    filed: "2025-03-14"
+    accession: "0000104169-25-000021"
+    url: "https://www.sec.gov/Archives/edgar/data/104169/000010416925000021/wmt-20250131.htm"
+    sha256: null
