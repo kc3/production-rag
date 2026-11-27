@@ -36,7 +36,7 @@ filings:
     filed: "2023-07-27"
     accession: "0000950170-23-035122"
     url: "https://www.sec.gov/Archives/edgar/data/789019/000095017023035122/msft-20230630.htm"
-    sha256: null
+    sha256: "454a1c7476e7ce9df1eed99b2da71b01b3c8eae3801cf582c5053311436198f5"
   - ticker: MSFT
     company: "MICROSOFT CORP"
     cik: 789019
@@ -45,7 +45,7 @@ filings:
     filed: "2024-07-30"
     accession: "0000950170-24-087843"
     url: "https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm"
-    sha256: null
+    sha256: "3e2cf67539cc9831c5f14e362deac8f90a09af73cf9c92e63625df2e92871486"
   - ticker: MSFT
     company: "MICROSOFT CORP"
     cik: 789019
@@ -54,7 +54,7 @@ filings:
     filed: "2025-07-30"
     accession: "0000950170-25-100235"
     url: "https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"
-    sha256: null
+    sha256: "79d8a8e25dac322425ae5e2630dbb5fa4aba52356dee792e4e4d087eae8203f3"
   - ticker: NVDA
     company: "NVIDIA CORP"
     cik: 1045810
