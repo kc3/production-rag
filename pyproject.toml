@@ -13,7 +13,7 @@ dependencies = [
   "boto3", "numpy", "tiktoken", "beautifulsoup4", "lxml",
 ]
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio", "ruff", "ragas", "httpx"]
+dev = ["pytest", "pytest-asyncio", "ruff", "ragas==0.4.4", "langchain-aws", "httpx"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

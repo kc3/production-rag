@@ -222,3 +222,5 @@ data/raw/
 .env
 data/raw/
 data/index/
+eval/results.json
+eval/results.detail.jsonl
