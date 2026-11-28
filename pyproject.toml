@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "rag-app"
 version = "0.1.0"
@@ -6,6 +10,10 @@ dependencies = [
   "fastapi", "uvicorn[standard]", "pydantic",
   "langchain", "langchain-community", "langchain-openai",
   "chromadb", "rank-bm25", "sentence-transformers", "cohere",
+  "boto3", "numpy", "tiktoken", "beautifulsoup4", "lxml",
 ]
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff", "ragas", "httpx"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
