@@ -40,10 +40,21 @@ EMBED_DIM = 1024
 MAX_CONCURRENCY = 8
 NOT_FOUND = "Not found in the filings."
 
-EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", "amazon.titan-embed-text-v2:0")
-CHAT_MODEL = os.environ.get(
-    "RAG_CHAT_MODEL", "global.anthropic.claude-haiku-4-5-20251001-v1:0"
-)
+BACKEND = os.environ.get("RAG_BACKEND", "bedrock")  # "bedrock" or "ollama"
+# Ollama's OpenAI-compatible endpoint. Inside Docker, set RAG_OLLAMA_URL to
+# http://host.docker.internal:11434/v1.
+OLLAMA_URL = os.environ.get("RAG_OLLAMA_URL", "http://localhost:11434/v1")
+_MODEL_DEFAULTS = {
+    "bedrock": (
+        "amazon.titan-embed-text-v2:0",
+        "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+    ),
+    "ollama": ("mxbai-embed-large", "qwen2.5:7b"),
+}
+if BACKEND not in _MODEL_DEFAULTS:
+    raise ValueError(f"RAG_BACKEND must be one of {sorted(_MODEL_DEFAULTS)}")
+EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", _MODEL_DEFAULTS[BACKEND][0])
+CHAT_MODEL = os.environ.get("RAG_CHAT_MODEL", _MODEL_DEFAULTS[BACKEND][1])
 
 SYSTEM_PROMPT = f"""You answer questions about SEC 10-K filings using only the numbered context passages.
 Rules:
@@ -135,7 +146,21 @@ def bedrock_client() -> Any:
     )
 
 
+def ollama_client() -> Any:
+    from openai import OpenAI
+
+    # Ollama ignores the API key; the OpenAI SDK just requires a non-empty value.
+    return OpenAI(base_url=OLLAMA_URL, api_key="ollama")
+
+
+def make_client() -> Any:
+    return ollama_client() if BACKEND == "ollama" else bedrock_client()
+
+
 def _embed_one(client: Any, text: str) -> list[float]:
+    if BACKEND == "ollama":
+        resp = client.embeddings.create(model=EMBED_MODEL, input=text)
+        return resp.data[0].embedding
     body = json.dumps({"inputText": text, "dimensions": EMBED_DIM, "normalize": True})
     resp = client.invoke_model(
         modelId=EMBED_MODEL,
@@ -150,7 +175,7 @@ async def embed_texts(
     texts: Sequence[str], client: Any = None, concurrency: int = MAX_CONCURRENCY
 ) -> np.ndarray:
     """Embed texts concurrently. boto3 is blocking, so each call runs in a worker thread."""
-    client = client or bedrock_client()
+    client = client or make_client()
     sem = asyncio.Semaphore(concurrency)
 
     async def one(text: str) -> list[float]:
@@ -158,7 +183,11 @@ async def embed_texts(
             return await asyncio.to_thread(_embed_one, client, text)
 
     vectors = await asyncio.gather(*(one(t) for t in texts))
-    return np.asarray(vectors, dtype=np.float32).reshape(len(texts), EMBED_DIM)
+    arr = np.asarray(vectors, dtype=np.float32).reshape(len(texts), EMBED_DIM)
+    # top_k relies on unit vectors (dot product = cosine). Titan normalizes already;
+    # Ollama models may not, so normalize here for both backends.
+    norms = np.linalg.norm(arr, axis=1, keepdims=True)
+    return arr / np.maximum(norms, 1e-12)
 
 
 def generate(client: Any, question: str, chunks: Sequence[Chunk]) -> str:
@@ -166,6 +195,20 @@ def generate(client: Any, question: str, chunks: Sequence[Chunk]) -> str:
         f"[{n}] ({c.ticker} FY{c.fiscal_year})\n{c.text}"
         for n, c in enumerate(chunks, 1)
     )
+    if BACKEND == "ollama":
+        resp = client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": f"Context passages:\n\n{context}\n\nQuestion: {question}",
+                },
+            ],
+            max_tokens=800,
+            temperature=0,
+        )
+        return (resp.choices[0].message.content or "").strip()
     resp = client.converse(
         modelId=CHAT_MODEL,
         system=[{"text": SYSTEM_PROMPT}],
@@ -241,7 +284,7 @@ def build_index(tickers: Sequence[str] | None = None, client: Any = None) -> int
 
 class NaivePipeline:
     def __init__(self, index_dir: Path = INDEX_DIR, client: Any = None) -> None:
-        self.client = client or bedrock_client()
+        self.client = client or make_client()
         self.chunks, self.vectors = load_index(index_dir)
 
     def retrieve(self, question: str, k: int = TOP_K) -> list[tuple[Chunk, float]]:

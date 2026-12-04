@@ -26,7 +26,9 @@ OUT = Path(__file__).resolve().parent.parent / "data" / "corpus.yaml"
 
 CONTACT = os.environ.get("SEC_CONTACT")
 if not CONTACT or "@" not in CONTACT:
-    sys.exit('Set SEC_CONTACT, e.g. SEC_CONTACT="Kapil you@example.com" (SEC requires it).')
+    sys.exit(
+        'Set SEC_CONTACT, e.g. SEC_CONTACT="Kapil you@example.com" (SEC requires it).'
+    )
 USER_AGENT = f"production-rag {CONTACT}"
 
 
@@ -115,7 +117,15 @@ def main() -> None:
     ]
     for e in entries:
         lines.append(f"  - ticker: {e['ticker']}")
-        for k in ["company", "cik", "fiscal_year", "period_end", "filed", "accession", "url"]:
+        for k in [
+            "company",
+            "cik",
+            "fiscal_year",
+            "period_end",
+            "filed",
+            "accession",
+            "url",
+        ]:
             v = e[k]
             lines.append(f"    {k}: {json.dumps(v) if isinstance(v, str) else v}")
         lines.append("    sha256: null")

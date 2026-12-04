@@ -63,12 +63,16 @@ def fetch(url: str, user_agent: str) -> bytes:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ticker", action="append", help="Limit to these tickers (repeatable)")
+    ap.add_argument(
+        "--ticker", action="append", help="Limit to these tickers (repeatable)"
+    )
     args = ap.parse_args()
 
     contact = os.environ.get("SEC_CONTACT")
     if not contact or "@" not in contact:
-        sys.exit('Set SEC_CONTACT, e.g. SEC_CONTACT="Kapil you@example.com" (SEC requires it).')
+        sys.exit(
+            'Set SEC_CONTACT, e.g. SEC_CONTACT="Kapil you@example.com" (SEC requires it).'
+        )
     user_agent = f"production-rag {contact}"
 
     text = MANIFEST.read_text()
@@ -82,21 +86,28 @@ def main() -> None:
         dest = RAW / e["ticker"] / str(e["fiscal_year"]) / "10-K.htm"
         label = f"{e['ticker']} FY{e['fiscal_year']}"
 
-        if dest.exists() and e.get("sha256"):
-            if hashlib.sha256(dest.read_bytes()).hexdigest() == e["sha256"]:
-                print(f"{label}: already downloaded, checksum matches")
-                continue
+        if (
+            dest.exists()
+            and e.get("sha256")
+            and hashlib.sha256(dest.read_bytes()).hexdigest() == e["sha256"]
+        ):
+            print(f"{label}: already downloaded, checksum matches")
+            continue
 
         body = fetch(e["url"], user_agent)
         lowered = body[:5_000_000].lower()
         if len(body) < 100_000 or b"item 1a" not in lowered:
-            print(f"{label}: FAILED sanity check ({len(body):,} bytes, 'Item 1A' found: {b'item 1a' in lowered})")
+            print(
+                f"{label}: FAILED sanity check ({len(body):,} bytes, 'Item 1A' found: {b'item 1a' in lowered})"
+            )
             failures += 1
             continue
 
         sha = hashlib.sha256(body).hexdigest()
         if e.get("sha256") and e["sha256"] != sha:
-            print(f"{label}: WARNING checksum differs from manifest; EDGAR served different bytes")
+            print(
+                f"{label}: WARNING checksum differs from manifest; EDGAR served different bytes"
+            )
             failures += 1
             continue
 

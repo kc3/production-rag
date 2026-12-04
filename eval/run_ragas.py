@@ -26,8 +26,13 @@ import sys
 import warnings
 from pathlib import Path
 
-JUDGE_MODEL = os.environ.get("RAG_JUDGE_MODEL", "global.anthropic.claude-sonnet-4-6")
-JUDGE_EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", "amazon.titan-embed-text-v2:0")
+BACKEND = os.environ.get("RAG_BACKEND", "bedrock")
+_JUDGE_DEFAULTS = {
+    "bedrock": ("global.anthropic.claude-sonnet-4-6", "amazon.titan-embed-text-v2:0"),
+    "ollama": ("qwen2.5:7b", "mxbai-embed-large"),
+}
+JUDGE_MODEL = os.environ.get("RAG_JUDGE_MODEL", _JUDGE_DEFAULTS[BACKEND][0])
+JUDGE_EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", _JUDGE_DEFAULTS[BACKEND][1])
 METRIC_NAMES = {
     "faithfulness": "faithfulness",
     "answer_relevancy": "answer_relevancy",
@@ -135,13 +140,37 @@ def ragas_scores(rows, results):
     ]
     # Ragas raises LLMDidNotFinishException if the judge's output is cut off, so
     # leave room for the long JSON that Faithfulness and context metrics return.
-    judge = LangchainLLMWrapper(
-        ChatBedrockConverse(model=JUDGE_MODEL, temperature=0, max_tokens=4096),
-        is_finished_parser=bedrock_is_finished,
-    )
-    embeddings = LangchainEmbeddingsWrapper(
-        BedrockEmbeddings(model_id=JUDGE_EMBED_MODEL)
-    )
+    if BACKEND == "ollama":
+        from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+
+        from rag_app.naive.pipeline import OLLAMA_URL
+
+        judge = LangchainLLMWrapper(
+            ChatOpenAI(
+                model=JUDGE_MODEL,
+                base_url=OLLAMA_URL,
+                api_key="ollama",
+                temperature=0,
+                max_tokens=4096,
+            )
+        )
+        # Send plain strings, not tokens: Ollama can't read OpenAI's tiktoken input.
+        embeddings = LangchainEmbeddingsWrapper(
+            OpenAIEmbeddings(
+                model=JUDGE_EMBED_MODEL,
+                base_url=OLLAMA_URL,
+                api_key="ollama",
+                check_embedding_ctx_length=False,
+            )
+        )
+    else:
+        judge = LangchainLLMWrapper(
+            ChatBedrockConverse(model=JUDGE_MODEL, temperature=0, max_tokens=4096),
+            is_finished_parser=bedrock_is_finished,
+        )
+        embeddings = LangchainEmbeddingsWrapper(
+            BedrockEmbeddings(model_id=JUDGE_EMBED_MODEL)
+        )
     result = evaluate(
         EvaluationDataset.from_list(samples),
         metrics=[
