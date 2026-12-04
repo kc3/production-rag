@@ -224,3 +224,6 @@ data/raw/
 data/index/
 eval/results.json
 eval/results.detail.jsonl
+
+# Editor settings
+.vscode/
