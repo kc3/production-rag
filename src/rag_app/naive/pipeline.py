@@ -262,6 +262,17 @@ def load_index(index_dir: Path = INDEX_DIR) -> tuple[list[Chunk], np.ndarray]:
         raise FileNotFoundError(
             f"No index at {index_dir}. Run: python -m rag_app.naive.pipeline build --ticker MSFT"
         )
+    # Vectors from different embedding models live in different spaces. Searching
+    # them with another model's query embeddings returns wrong results without error.
+    meta_path = index_dir / "meta.json"
+    if meta_path.exists():
+        built_with = json.loads(meta_path.read_text()).get("embed_model")
+        if built_with != EMBED_MODEL:
+            raise ValueError(
+                f"Index at {index_dir} was built with {built_with!r}, but the active "
+                f"embedding model is {EMBED_MODEL!r}. Rebuild the index with the same "
+                "RAG_BACKEND/RAG_EMBED_MODEL, or point at a different index."
+            )
     vectors = np.load(index_dir / "vectors.npy")
     with open(index_dir / "chunks.jsonl") as f:
         chunks = [Chunk(**json.loads(line)) for line in f]
