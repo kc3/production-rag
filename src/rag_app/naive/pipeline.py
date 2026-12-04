@@ -32,7 +32,6 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[3]
 RAW_DIR = ROOT / "data" / "raw"
-INDEX_DIR = ROOT / "data" / "index" / "naive"
 
 CHUNK_TOKENS = 512
 TOP_K = 5
@@ -55,6 +54,11 @@ if BACKEND not in _MODEL_DEFAULTS:
     raise ValueError(f"RAG_BACKEND must be one of {sorted(_MODEL_DEFAULTS)}")
 EMBED_MODEL = os.environ.get("RAG_EMBED_MODEL", _MODEL_DEFAULTS[BACKEND][0])
 CHAT_MODEL = os.environ.get("RAG_CHAT_MODEL", _MODEL_DEFAULTS[BACKEND][1])
+# One index per backend, so switching backends never mixes vectors from two models.
+# Override with RAG_INDEX_DIR to point somewhere else.
+INDEX_DIR = Path(
+    os.environ.get("RAG_INDEX_DIR") or ROOT / "data" / "index" / f"naive-{BACKEND}"
+)
 
 SYSTEM_PROMPT = f"""You answer questions about SEC 10-K filings using only the numbered context passages.
 Rules:
