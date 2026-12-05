@@ -1,13 +1,14 @@
 name: eval
+# Manual for now: run_ragas.py needs Bedrock credentials and a built index, and CI
+# has neither until the Week 5 AWS setup (OIDC role + RDS). Restore this trigger then:
+#   pull_request:
+#     paths: ["src/rag_app/**", "eval/**"]
+# Until then, run eval/retrieval_metrics.py and eval/run_ragas.py locally before merging.
 on:
-  pull_request:
-    paths: ["src/rag_app/**", "eval/**"]
+  workflow_dispatch:
 jobs:
   ragas:
     runs-on: ubuntu-latest
-    env:
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      COHERE_API_KEY: ${{ secrets.COHERE_API_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
