@@ -130,9 +130,9 @@ def test_sec_client_retries_429_then_succeeds(monkeypatch):
         return Resp(b"ok")
 
     monkeypatch.setattr(edgar.urllib.request, "urlopen", urlopen)
-    client = edgar.SecClient("Kapil k@example.com", sleep=sleeps.append)
+    client = edgar.SecClient("Your Name you@example.com", sleep=sleeps.append)
     assert client.get("https://www.sec.gov/x") == b"ok"
-    assert attempts == ["production-rag Kapil k@example.com"] * 3
+    assert attempts == ["production-rag Your Name you@example.com"] * 3
     assert 1 in sleeps and 2 in sleeps  # exponential backoff
 
 

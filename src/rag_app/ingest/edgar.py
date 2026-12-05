@@ -6,7 +6,7 @@ and register each filing in the `documents` table.
     python -m rag_app.ingest.edgar --no-db         # download only, no Postgres
 
 Environment:
-    SEC_CONTACT     required by the SEC, e.g. "Kapil you@example.com"
+    SEC_CONTACT     required by the SEC, e.g. "Your Name you@example.com"
     RAG_RAW_STORE   where raw HTML goes: data/raw (default) or s3://bucket/prefix
     DATABASE_URL    Postgres to register filings in (unless --no-db)
 
@@ -318,7 +318,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     contact = os.environ.get("SEC_CONTACT", "")
     if "@" not in contact:
-        raise SystemExit('Set SEC_CONTACT, e.g. SEC_CONTACT="Kapil you@example.com"')
+        raise SystemExit('Set SEC_CONTACT, e.g. SEC_CONTACT="Your Name you@example.com"')
 
     wanted = {t.upper() for t in args.ticker} if args.ticker else None
     filings = [
