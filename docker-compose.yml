@@ -4,7 +4,7 @@
 #   docker compose --profile ollama up -d   # + Ollama in Docker (Linux/CI; see note below)
 #   docker compose --profile api up -d      # + the FastAPI service (from Week 3)
 #
-# On a Mac, run Ollama natively (`brew install ollama`) rather than in Docker:
+# On a Mac, run Ollama natively (scripts/ollama-serve.sh) rather than in Docker:
 # Docker on macOS can't use the Apple GPU, so containerised Ollama is CPU-only
 # and several times slower. The api service reaches native Ollama through
 # host.docker.internal.
@@ -34,6 +34,10 @@ services:
   ollama:
     image: ollama/ollama
     profiles: ["ollama"]
+    environment: # same settings as scripts/ollama-serve.sh; see docs/ollama.md
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_HOST: 0.0.0.0:11434 # inside the container; the port below is published to localhost only
     ports:
       - "127.0.0.1:11434:11434"
     volumes:
@@ -47,7 +51,7 @@ services:
         required: false
     environment:
       DATABASE_URL: postgresql://rag:rag@db:5432/rag
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434/v1}
       AWS_PROFILE: ${AWS_PROFILE:-rag-admin}
       AWS_REGION: ${AWS_REGION:-us-east-1}
     volumes:
