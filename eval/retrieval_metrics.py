@@ -1,0 +1,243 @@
+"""Retrieval-only metrics on the golden set: hit@6, MRR@20 and evidence recall@6.
+
+No answer generation and no LLM judge: each question is embedded and searched,
+and a retrieved chunk counts as relevant when it contains one of the row's
+evidence quotes (whitespace-insensitive) and comes from the same company and
+fiscal year. Matching on quote text, not chunk IDs, lets one golden set grade
+any chunking strategy. Unanswerable rows are skipped (nothing to find).
+
+    # Section-aware chunks in pgvector (task 4-6), dense only:
+    python eval/retrieval_metrics.py --dataset eval/dataset.jsonl --out eval/retrieval.json
+
+    # Same, but with each row's ticker/year as filters (an upper bound for Week 3's filter extraction):
+    python eval/retrieval_metrics.py ... --oracle-filters
+
+    # Week 1 naive index (NumPy, 512-token chunks); build it for all tickers first:
+    python eval/retrieval_metrics.py ... --retriever naive
+
+Add --record to store the run in the eval_runs table.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+HIT_K = 6  # chunks the LLM sees
+DEPTH = 20  # chunks retrieved; MRR is 0 beyond this
+
+
+@dataclass(frozen=True)
+class Retrieved:
+    ticker: str
+    fiscal_year: int
+    text: str
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def matches(chunk: Retrieved, ev: dict[str, Any]) -> bool:
+    return (
+        chunk.ticker == ev["ticker"]
+        and chunk.fiscal_year == ev["fiscal_year"]
+        and _norm(ev["quote"]) in _norm(chunk.text)
+    )
+
+
+def score_row(
+    hits: Sequence[Retrieved], evidence: Sequence[dict[str, Any]], k: int = HIT_K
+) -> dict[str, Any]:
+    """Rank of the first relevant chunk, plus how much of the evidence the top k covers."""
+    rank = next(
+        (i for i, h in enumerate(hits, 1) if any(matches(h, ev) for ev in evidence)),
+        None,
+    )
+    found = sum(1 for ev in evidence if any(matches(h, ev) for h in hits[:k]))
+    return {
+        "rank": rank,
+        "hit": rank is not None and rank <= k,
+        "rr": 1.0 / rank if rank else 0.0,
+        "evidence_recall": found / len(evidence),
+    }
+
+
+def aggregate(scored: Sequence[dict[str, Any]], k: int = HIT_K) -> dict[str, Any]:
+    def summary(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        n = len(rows)
+        return {
+            "n": n,
+            f"hit@{k}": round(sum(r["hit"] for r in rows) / n, 4),
+            f"mrr@{DEPTH}": round(sum(r["rr"] for r in rows) / n, 4),
+            f"evidence_recall@{k}": round(
+                sum(r["evidence_recall"] for r in rows) / n, 4
+            ),
+        }
+
+    by_type: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in scored:
+        by_type[r["type"]].append(r)
+    return {
+        **summary(scored),
+        "by_type": {t: summary(rs) for t, rs in sorted(by_type.items())},
+    }
+
+
+def load_rows(path: str | Path) -> list[dict[str, Any]]:
+    rows = [
+        json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()
+    ]
+    return [r for r in rows if r.get("type") != "unanswerable" and r.get("evidence")]
+
+
+def _as_tuple(value: Any) -> tuple | None:
+    if value is None:
+        return None
+    return tuple(value) if isinstance(value, list) else (value,)
+
+
+# --- Retrievers -----------------------------------------------------------------
+
+
+def retrieve_pgvector(
+    rows: Sequence[dict[str, Any]], args: argparse.Namespace
+) -> list[list[Retrieved]]:
+    import psycopg
+
+    from rag_app.providers.embed import get_embedder
+    from rag_app.retrieval.vector import Filters, VectorRetriever
+
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise SystemExit(
+            "Set DATABASE_URL, e.g. postgresql://rag:rag@localhost:5432/rag"
+        )
+    embedder = get_embedder(args.embedder)
+    args.embedder = embedder.model
+
+    async def run() -> list[list[Retrieved]]:
+        out = []
+        async with await psycopg.AsyncConnection.connect(url) as conn:
+            retriever = VectorRetriever(conn, embedder, args.chunker)
+            for row in rows:
+                filters = None
+                if args.oracle_filters:
+                    filters = Filters(
+                        tickers=_as_tuple(row.get("ticker")),
+                        fiscal_years=_as_tuple(row.get("fiscal_year")),
+                    )
+                hits = await retriever.search(row["question"], args.depth, filters)
+                out.append([Retrieved(h.ticker, h.fiscal_year, h.text) for h in hits])
+        return out
+
+    return asyncio.run(run())
+
+
+def retrieve_naive(
+    rows: Sequence[dict[str, Any]], args: argparse.Namespace
+) -> list[list[Retrieved]]:
+    from rag_app.naive.pipeline import EMBED_MODEL, NaivePipeline
+
+    if args.oracle_filters:
+        raise SystemExit("--oracle-filters is only supported with --retriever pgvector")
+    pipe = NaivePipeline()
+    args.embedder, args.chunker = f"naive:{EMBED_MODEL}", "fixed-512"
+    return [
+        [
+            Retrieved(c.ticker, c.fiscal_year, c.text)
+            for c, _ in pipe.retrieve(row["question"], args.depth)
+        ]
+        for row in rows
+    ]
+
+
+def record(metrics: dict[str, Any], args: argparse.Namespace) -> None:
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    sha = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    config = {
+        "kind": "retrieval",
+        "retriever": args.retriever,
+        "chunker": args.chunker,
+        "oracle_filters": args.oracle_filters,
+        "depth": args.depth,
+    }
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        conn.execute(
+            "INSERT INTO eval_runs (git_sha, profile, dataset, config, metrics) VALUES (%s, %s, %s, %s, %s)",
+            (sha or None, args.embedder, args.dataset, Jsonb(config), Jsonb(metrics)),
+        )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", default="eval/dataset.jsonl")
+    ap.add_argument("--out", default="eval/retrieval.json")
+    ap.add_argument("--retriever", choices=["pgvector", "naive"], default="pgvector")
+    ap.add_argument("--embedder", help='e.g. "ollama:bge-m3"; defaults to RAG_EMBEDDER')
+    ap.add_argument("--chunker", default="section-800")
+    ap.add_argument(
+        "--oracle-filters", action="store_true", help="Filter by each row's ticker/year"
+    )
+    ap.add_argument("--depth", type=int, default=DEPTH)
+    ap.add_argument("--record", action="store_true", help="Store the run in eval_runs")
+    args = ap.parse_args(argv)
+
+    rows = load_rows(args.dataset)
+    fetch = retrieve_pgvector if args.retriever == "pgvector" else retrieve_naive
+    all_hits = fetch(rows, args)
+
+    scored, detail = [], []
+    for row, hits in zip(rows, all_hits, strict=True):
+        s = {**score_row(hits, row["evidence"]), "type": row.get("type", "single_fact")}
+        scored.append(s)
+        detail.append(
+            {
+                "id": row.get("id"),
+                **s,
+                "top": [f"{h.ticker} FY{h.fiscal_year}" for h in hits[:HIT_K]],
+            }
+        )
+
+    metrics = aggregate(scored)
+    result = {
+        "retriever": args.retriever,
+        "embedder": args.embedder,
+        "chunker": args.chunker,
+        "oracle_filters": args.oracle_filters,
+        **metrics,
+    }
+    out = Path(args.out)
+    out.write_text(json.dumps(result, indent=2) + "\n")
+    with open(out.with_suffix(".detail.jsonl"), "w") as f:
+        f.writelines(json.dumps(d) + "\n" for d in detail)
+
+    print(json.dumps(result, indent=2))
+    misses = [d["id"] for d in detail if not d["hit"]]
+    if misses:
+        print(f"Not in top {HIT_K}: {', '.join(misses)}", file=sys.stderr)
+    if args.record:
+        record(metrics, args)
+        print("Recorded in eval_runs", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
