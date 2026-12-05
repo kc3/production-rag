@@ -12,6 +12,7 @@ dependencies = [
   "chromadb", "rank-bm25", "sentence-transformers", "cohere",
   "boto3", "numpy", "tiktoken", "beautifulsoup4", "lxml",
   "alembic>=1.16", "sqlalchemy>=2.0", "psycopg[binary]>=3.2", "pgvector>=0.3",
+  "pyyaml",
 ]
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff", "ragas==0.4.4", "langchain-aws", "httpx"]

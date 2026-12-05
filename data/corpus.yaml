@@ -9,7 +9,7 @@ filings:
     filed: "2023-11-03"
     accession: "0000320193-23-000106"
     url: "https://www.sec.gov/Archives/edgar/data/320193/000032019323000106/aapl-20230930.htm"
-    sha256: null
+    sha256: "61a9a176e97403ea7b3e9a75bad87d7770fdd09cd0b0ec501a6d32bf02e8e691"
   - ticker: AAPL
     company: "Apple Inc."
     cik: 320193
@@ -18,7 +18,7 @@ filings:
     filed: "2024-11-01"
     accession: "0000320193-24-000123"
     url: "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm"
-    sha256: null
+    sha256: "fd06b879a52cf1bcf87096dc0595935514b24f9f6083d0f8148aed3ba3c3350d"
   - ticker: AAPL
     company: "Apple Inc."
     cik: 320193
@@ -27,7 +27,7 @@ filings:
     filed: "2025-10-31"
     accession: "0000320193-25-000079"
     url: "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm"
-    sha256: null
+    sha256: "ace0248c1e494baa23d00401486725288a0334289316728732b9d28c6093a870"
   - ticker: MSFT
     company: "MICROSOFT CORP"
     cik: 789019
@@ -63,7 +63,7 @@ filings:
     filed: "2023-02-24"
     accession: "0001045810-23-000017"
     url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581023000017/nvda-20230129.htm"
-    sha256: null
+    sha256: "4e9b77b5f729c085af7b82332983ea320037ca1a81cc70791f2b7f51b31415fc"
   - ticker: NVDA
     company: "NVIDIA CORP"
     cik: 1045810
@@ -72,7 +72,7 @@ filings:
     filed: "2024-02-21"
     accession: "0001045810-24-000029"
     url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581024000029/nvda-20240128.htm"
-    sha256: null
+    sha256: "ea27e3c22cf54e0d0beff5e4c72ac242e29ea20039a6698b8d86a789f08a34f1"
   - ticker: NVDA
     company: "NVIDIA CORP"
     cik: 1045810
@@ -81,7 +81,7 @@ filings:
     filed: "2025-02-26"
     accession: "0001045810-25-000023"
     url: "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm"
-    sha256: null
+    sha256: "613b65d085f20e5109e3e563ea617f5a1d8c6880022284627df1256ae93b67e5"
   - ticker: AMZN
     company: "AMAZON COM INC"
     cik: 1018724
@@ -90,7 +90,7 @@ filings:
     filed: "2024-02-02"
     accession: "0001018724-24-000008"
     url: "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000008/amzn-20231231.htm"
-    sha256: null
+    sha256: "615e3f9624d28f228fa83ae02c56b6d558e568b68792b983c4064d6091bb3b6f"
   - ticker: AMZN
     company: "AMAZON COM INC"
     cik: 1018724
@@ -99,7 +99,7 @@ filings:
     filed: "2025-02-07"
     accession: "0001018724-25-000004"
     url: "https://www.sec.gov/Archives/edgar/data/1018724/000101872425000004/amzn-20241231.htm"
-    sha256: null
+    sha256: "0b02157db77ae9d88faa16e4a546d2e4b073f3f8c35e39b2141f2d53d4bbbdbe"
   - ticker: AMZN
     company: "AMAZON COM INC"
     cik: 1018724
@@ -108,7 +108,7 @@ filings:
     filed: "2026-02-06"
     accession: "0001018724-26-000004"
     url: "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000004/amzn-20251231.htm"
-    sha256: null
+    sha256: "4c73392e413c4b6641e6e1d983c0ed12bb8d72032f9adc0992da91a4c9cc2fc9"
   - ticker: GOOGL
     company: "Alphabet Inc."
     cik: 1652044
@@ -117,7 +117,7 @@ filings:
     filed: "2024-01-31"
     accession: "0001652044-24-000022"
     url: "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000022/goog-20231231.htm"
-    sha256: null
+    sha256: "f1644a3cef6817c084b412d009b772f02cf3ec0586dd2018c3aa644640f60431"
   - ticker: GOOGL
     company: "Alphabet Inc."
     cik: 1652044
@@ -126,7 +126,7 @@ filings:
     filed: "2025-02-05"
     accession: "0001652044-25-000014"
     url: "https://www.sec.gov/Archives/edgar/data/1652044/000165204425000014/goog-20241231.htm"
-    sha256: null
+    sha256: "fe3e652744bc9ff7d83443be5dbf29b9c4a053179a08c1fd79e847f4c055faf1"
   - ticker: GOOGL
     company: "Alphabet Inc."
     cik: 1652044
@@ -135,7 +135,7 @@ filings:
     filed: "2026-02-05"
     accession: "0001652044-26-000018"
     url: "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000018/goog-20251231.htm"
-    sha256: null
+    sha256: "f245b8f2fb5e4b09849d92a14c5cf003791750acb0dbd784b3ad4a024ba4f8cd"
   - ticker: META
     company: "Meta Platforms, Inc."
     cik: 1326801
@@ -144,7 +144,7 @@ filings:
     filed: "2024-02-02"
     accession: "0001326801-24-000012"
     url: "https://www.sec.gov/Archives/edgar/data/1326801/000132680124000012/meta-20231231.htm"
-    sha256: null
+    sha256: "9ca2aa2996ddd4d1cc8cad26945c41c6cc70c94a35ec65bfa8f821d1405bced3"
   - ticker: META
     company: "Meta Platforms, Inc."
     cik: 1326801
@@ -153,7 +153,7 @@ filings:
     filed: "2025-01-30"
     accession: "0001326801-25-000017"
     url: "https://www.sec.gov/Archives/edgar/data/1326801/000132680125000017/meta-20241231.htm"
-    sha256: null
+    sha256: "f7fda10493442cb8721f0c29ce303d1afc3f0abe5f5592f0d359bb395bf0c313"
   - ticker: META
     company: "Meta Platforms, Inc."
     cik: 1326801
@@ -162,7 +162,7 @@ filings:
     filed: "2026-01-29"
     accession: "0001628280-26-003942"
     url: "https://www.sec.gov/Archives/edgar/data/1326801/000162828026003942/meta-20251231.htm"
-    sha256: null
+    sha256: "001a442fdb0fdde41f47f27083b443139863a2a7bf4e61dbd6b39894a379c4f8"
   - ticker: JPM
     company: "JPMORGAN CHASE & CO"
     cik: 19617
@@ -171,7 +171,7 @@ filings:
     filed: "2024-02-16"
     accession: "0000019617-24-000225"
     url: "https://www.sec.gov/Archives/edgar/data/19617/000001961724000225/jpm-20231231.htm"
-    sha256: null
+    sha256: "aa200b56712f996056ea6e7f67e4a386622db04715da9d0effea142d73bd6a4e"
   - ticker: JPM
     company: "JPMORGAN CHASE & CO"
     cik: 19617
@@ -180,7 +180,7 @@ filings:
     filed: "2025-02-14"
     accession: "0000019617-25-000270"
     url: "https://www.sec.gov/Archives/edgar/data/19617/000001961725000270/jpm-20241231.htm"
-    sha256: null
+    sha256: "9ad2764b6f4687a29025a8f8170df303020a14a44cc73c83eb3b57f8961c7400"
   - ticker: JPM
     company: "JPMORGAN CHASE & CO"
     cik: 19617
@@ -189,7 +189,7 @@ filings:
     filed: "2026-02-13"
     accession: "0001628280-26-008131"
     url: "https://www.sec.gov/Archives/edgar/data/19617/000162828026008131/jpm-20251231.htm"
-    sha256: null
+    sha256: "5fce74f5aa2af42057260f360627388166970865e04c42e6ad38ffe3498b4f4a"
   - ticker: JNJ
     company: "JOHNSON & JOHNSON"
     cik: 200406
@@ -198,7 +198,7 @@ filings:
     filed: "2024-02-16"
     accession: "0000200406-24-000013"
     url: "https://www.sec.gov/Archives/edgar/data/200406/000020040624000013/jnj-20231231.htm"
-    sha256: null
+    sha256: "7a512fab2106093ab555efa198f345267ad23ed7633402dce281322209fa7bbb"
   - ticker: JNJ
     company: "JOHNSON & JOHNSON"
     cik: 200406
@@ -207,7 +207,7 @@ filings:
     filed: "2025-02-13"
     accession: "0000200406-25-000038"
     url: "https://www.sec.gov/Archives/edgar/data/200406/000020040625000038/jnj-20241229.htm"
-    sha256: null
+    sha256: "cc8dd34408d11eed7d097644254bd580a088a65a564450a56fba7cfde2f886f2"
   - ticker: JNJ
     company: "JOHNSON & JOHNSON"
     cik: 200406
@@ -216,7 +216,7 @@ filings:
     filed: "2026-02-11"
     accession: "0000200406-26-000016"
     url: "https://www.sec.gov/Archives/edgar/data/200406/000020040626000016/jnj-20251228.htm"
-    sha256: null
+    sha256: "e8ee282eb93ce7c6089c36ceb5a3bc55ac0b44e2cfde73e653fc67fd5b86b239"
   - ticker: CVX
     company: "CHEVRON CORP"
     cik: 93410
@@ -225,7 +225,7 @@ filings:
     filed: "2024-02-26"
     accession: "0000093410-24-000013"
     url: "https://www.sec.gov/Archives/edgar/data/93410/000009341024000013/cvx-20231231.htm"
-    sha256: null
+    sha256: "e895eb4798aae1590928da6e2e3de05b39afd7c2f76f873ef21506986ff0c1fe"
   - ticker: CVX
     company: "CHEVRON CORP"
     cik: 93410
@@ -234,7 +234,7 @@ filings:
     filed: "2025-02-21"
     accession: "0000093410-25-000009"
     url: "https://www.sec.gov/Archives/edgar/data/93410/000009341025000009/cvx-20241231.htm"
-    sha256: null
+    sha256: "05a2d5da0f7abdeaa61304cab6df633b739b8ac3b9fbfd400d1bafc7cdbf00db"
   - ticker: CVX
     company: "CHEVRON CORP"
     cik: 93410
@@ -243,7 +243,7 @@ filings:
     filed: "2026-02-24"
     accession: "0000093410-26-000078"
     url: "https://www.sec.gov/Archives/edgar/data/93410/000009341026000078/cvx-20251231.htm"
-    sha256: null
+    sha256: "35abe6b56a4caa5434f8fe8f1f7c81f8f916debb3cb904832ab433241a23d668"
   - ticker: WMT
     company: "Walmart Inc."
     cik: 104169
@@ -252,7 +252,7 @@ filings:
     filed: "2023-03-17"
     accession: "0000104169-23-000020"
     url: "https://www.sec.gov/Archives/edgar/data/104169/000010416923000020/wmt-20230131.htm"
-    sha256: null
+    sha256: "20ea22b72d70a41e8cc16f2008d5b6a33dada14067ba79c37bdefad746f81ff7"
   - ticker: WMT
     company: "Walmart Inc."
     cik: 104169
@@ -261,7 +261,7 @@ filings:
     filed: "2024-03-15"
     accession: "0000104169-24-000056"
     url: "https://www.sec.gov/Archives/edgar/data/104169/000010416924000056/wmt-20240131.htm"
-    sha256: null
+    sha256: "9874becac1d87482cb7616c14b519e1140216d33a3bd135bad7a3dfb78259935"
   - ticker: WMT
     company: "Walmart Inc."
     cik: 104169
@@ -270,4 +270,4 @@ filings:
     filed: "2025-03-14"
     accession: "0000104169-25-000021"
     url: "https://www.sec.gov/Archives/edgar/data/104169/000010416925000021/wmt-20250131.htm"
-    sha256: null
+    sha256: "2ffab71ae0da2f68af34568fe4a259956348233456f1aa964187d358f72b27a8"
