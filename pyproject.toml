@@ -11,9 +11,16 @@ dependencies = [
   "langchain", "langchain-community", "langchain-openai",
   "chromadb", "rank-bm25", "sentence-transformers", "cohere",
   "boto3", "numpy", "tiktoken", "beautifulsoup4", "lxml",
+  "alembic>=1.16", "sqlalchemy>=2.0", "psycopg[binary]>=3.2", "pgvector>=0.3",
 ]
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff", "ragas==0.4.4", "langchain-aws", "httpx"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+
+[tool.alembic]
+# Migrations read DATABASE_URL from the environment (see migrations/env.py),
+# so there is no alembic.ini and no connection string in the repo.
+script_location = "%(here)s/migrations"
+prepend_sys_path = ["."]
