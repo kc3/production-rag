@@ -220,3 +220,16 @@ __marimo__/
 .streamlit/secrets.toml
 data/raw/
 .env
+data/raw/
+data/index/
+eval/results.json
+eval/results.detail.jsonl
+
+# Editor settings
+.vscode/
+
+# Local env files: only the template is committed
+.env.*
+!.env.example
+eval/retrieval*.json
+eval/retrieval*.detail.jsonl

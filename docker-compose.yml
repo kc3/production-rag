@@ -1,0 +1,68 @@
+# Local development stack.
+#
+#   docker compose up -d                    # Postgres + pgvector (all you need in Week 2)
+#   docker compose --profile ollama up -d   # + Ollama in Docker (Linux/CI; see note below)
+#   docker compose --profile api up -d      # + the FastAPI service (from Week 3)
+#
+# On a Mac, run Ollama natively (scripts/ollama-serve.sh) rather than in Docker:
+# Docker on macOS can't use the Apple GPU, so containerised Ollama is CPU-only
+# and several times slower. The api service reaches native Ollama through
+# host.docker.internal.
+
+name: production-rag
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag # local only; RDS credentials come from Secrets Manager
+      POSTGRES_DB: rag
+    # Larger maintenance_work_mem keeps HNSW index builds fast.
+    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "maintenance_work_mem=512MB"]
+    shm_size: 256mb
+    ports:
+      - "127.0.0.1:${PG_PORT:-5432}:5432" # localhost only, never exposed to your network
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ollama:
+    image: ollama/ollama
+    profiles: ["ollama"]
+    environment: # same settings as scripts/ollama-serve.sh; see docs/ollama.md
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_HOST: 0.0.0.0:11434 # inside the container; the port below is published to localhost only
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama:/root/.ollama
+
+  api:
+    build: .
+    profiles: ["api"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://rag:rag@db:5432/rag
+      RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434/v1}
+      AWS_PROFILE: ${AWS_PROFILE:-rag-admin}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    volumes:
+      - ~/.aws:/root/.aws:ro # reuse your `aws sso login` session; no keys in the image
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  ollama:
