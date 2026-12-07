@@ -1,0 +1,229 @@
+# Decision log
+
+Short entries, newest first: what was chosen, what it was weighed against, and the
+evidence. Longer rationale for the original design is in the README's
+"Design decisions" table.
+
+## 2026-12-07 · Telemetry: OpenTelemetry spans per stage, exporter off by default
+
+**Chosen:** `rag_app.telemetry` creates one trace per request with a span per
+stage (cache lookup, retrieval per entity with dense/keyword/embed children,
+rerank, generation, query-log write). Generation spans follow the OpenTelemetry
+GenAI conventions (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, ...) and
+record time to first token when streaming. The SDK is always installed, so every
+log line carries a trace ID, but the exporter is `none` until Project 3 sets
+`RAG_OTEL_EXPORTER=otlp` and points it at Langfuse or an ADOT collector: a
+config change, no code change.
+
+Same task, filling gaps in the API task: routes moved under `/v1`; `/healthz`
+(liveness, no dependencies) split from `/readyz` (database check, for the ALB
+and the deploy smoke test); `X-API-Key` auth from `RAG_API_KEYS`; a per-key
+rate limit; request IDs from a middleware, kept from a valid incoming
+`X-Request-ID` and used for the trace, the `query_log` row and every log line;
+JSON logs with `LOG_FORMAT=json`.
+
+**Instead of:**
+- *`opentelemetry-instrumentation-fastapi`.* A beta package (0.x, versioned in
+  lockstep with the SDK) for one server span. A 60-line ASGI middleware gives
+  the same span plus the request ID, and times streamed responses to their last
+  byte. Recent FastAPI versions also emit their own spans; both appear in the trace.
+- *Logging timings only (`query_log`).* The table has the numbers per request
+  but not their nesting: which of four per-entity searches was slow, or whether
+  the embed call or the SQL was. Traces answer that; the table stays for SQL
+  analysis and cost.
+- *Rate limiting at the ALB or with Redis.* One Fargate task in Phase 1, so an
+  in-process counter is exact. Revisit when the service runs more than one task.
+
+## 2026-12-07 · Abstain by retrieval result and by the model, not by reranker score
+
+**Chosen:** the pipeline refuses ("Not found in the filings.") in four places:
+no passages retrieved (a year outside the corpus, so no LLM call); the model
+replies with the exact refusal, as the prompt requires when the passages lack
+the specific fact; or the answer has no valid citation. The fourth, a minimum
+reranker score (`RAG_MIN_RERANK_SCORE`), is built but left unset.
+
+**Evidence** (all 30 golden questions, Cohere-reranked hybrid, Claude Haiku 4.5):
+
+| | Result |
+| --- | --- |
+| Refusal accuracy (6 unanswerable) | **1.00** (0.00 for the Week 1 baseline): 2 by no passages, 4 by the model |
+| False refusals (24 answerable) | **0** |
+| Citations valid (24 answered) | 0.92 before the fix below, 1.00 expected after |
+| Latency per question | retrieve ~430 ms p50, generate ~950 ms p50 |
+
+Top reranker score per question (`python -m rag_app.generation.chain --calibrate`):
+answerable 0.62–0.98, unanswerable 0.70–0.77. The ranges overlap, so no
+threshold refuses any unanswerable question without also refusing answerable
+ones (cmp-001 0.62, amzn-002 0.76, msft-008 0.77). The unanswerable questions
+retrieve the right section (Microsoft's headcount passage for "employees in
+India"); the passage is relevant but lacks the specific figure, and only reading
+it tells you that.
+
+**Instead of:**
+- *A score threshold.* Would refuse 3 answerable questions before it caught a
+  single unanswerable one. Kept available for traffic with clearer misses.
+- *A separate "is this answerable?" LLM call.* Doubles LLM calls for a job the
+  answer call already does at 6/6.
+
+**Citation check fix:** both invalid answers (googl-002, cmp-001) were the
+model doing what rule 4 asks, showing a calculation ("166,000 - 36,000 =
+130,000") in a sentence without a citation. A sentence with shown arithmetic now
+needs no citation; its inputs must appear in a passage the answer cites, and
+its result is not checked.
+
+## 2026-12-07 · Rerank with Cohere Rerank 3.5 on Bedrock; bge-reranker-v2-m3 for local only
+
+**Chosen:** hybrid retrieval returns 20 candidates per (company, year) search;
+Cohere Rerank 3.5 (`bedrock:cohere.rerank-v3-5:0`) reorders each search's
+candidates before the per-entity interleave, and the top 6 go to the LLM. It is
+the default `RAG_RERANKER`: IAM auth, no API key, and nothing to host on Fargate.
+
+**Evidence** (24 answerable golden questions, Titan V2, section-800, hybrid with
+extracted filters and one search per entity; hit@6 / MRR@20 / evidence recall@6,
+latency per question on a MacBook against us-east-1):
+
+| Reranker | All questions | Cross-year (n=5) | Single-fact (n=18) MRR | p50 / p95 |
+| --- | --- | --- | --- | --- |
+| None | 0.96 / 0.79 / 0.96 | 0.80 / 0.65 / 0.80 | 0.81 | — |
+| **Cohere Rerank 3.5 (Bedrock)** | **1.00 / 0.90 / 0.98** | **1.00 / 0.77 / 0.90** | 0.93 | 528 / 2,145 ms |
+| bge-reranker-v2-m3 (local, Apple GPU) | 0.96 / 0.85 / 0.96 | 0.80 / 0.54 / 0.80 | **0.97** | 3,209 / 8,346 ms |
+
+- Cohere fixes meta-002, the last miss: every question now has evidence in the
+  top 6, and MRR rises 0.79 → 0.90.
+- bge ranks single-fact questions slightly better (0.97 vs 0.93 MRR, about one
+  question's rank), but it makes cross-year questions worse than no reranking
+  (MRR 0.65 → 0.54, meta-002 still missed, cmp-001 drops to rank 3), and it is
+  6× slower at p50 on a Mac GPU. On a Fargate CPU it would be slower still.
+- Reranking runs inside each entity's search, so the per-entity guarantee holds:
+  a year's evidence can move up within its own slots but cannot be pushed out.
+
+**Instead of:**
+- *No reranker.* Leaves meta-002 out of the top 6 and the right chunk at #1 for
+  only about two thirds of questions.
+- *bge-reranker-v2-m3 in production.* Worse on comparison questions and too slow
+  without a GPU; hosting a GPU for it would cost more than Cohere's per-query
+  price (~$2 per 1,000 queries) at this traffic. Kept as `local:` for offline
+  work and the Project 2 local-model comparison.
+- *Cohere's own API.* Same model, but needs a key in Secrets Manager and traffic
+  leaving AWS. Kept as `cohere:` for running outside AWS.
+
+**Packaging (added after the first Docker build):** `sentence-transformers` is an
+optional extra (`local`), not a core dependency. On Linux, pip resolves it to
+PyTorch with CUDA, several GB of NVIDIA libraries that filled Docker Desktop's
+disk. The API image never runs the local reranker, so it no longer installs it.
+
+**Watch:** p95 of 2.1 s comes from multi-entity questions (one rerank call per
+entity) and cold calls. Week 4's ablation adds a depth-10 row; if recall holds,
+fewer candidates per search cuts that tail. Telemetry will show the real split
+between retrieval and reranking.
+
+## 2026-12-06 · Filter extraction by rules, plus one search per entity
+
+**Chosen:** `rag_app.retrieval.filters` extracts tickers (names, products such as AWS,
+Azure and iPhone, and tickers) and fiscal years ("fiscal year 2025", "FY25", dates,
+ranges such as "from 2023 to 2025") with regular expressions. Nothing mentioned
+means no filter. When a question names 2–4 (company, year) pairs, one filtered
+search runs per pair and the results are interleaved, so each gets a top slot.
+
+**Evidence:** on all 30 golden questions, tickers are exact 30/30. Years are exact
+24/30; the other 6 are 4 questions that name no year (no filter, by design) and 2
+about years outside the corpus (2027, 2028), kept so retrieval returns nothing and
+the abstain gate can refuse. No wrong filters.
+
+**Result** (24 answerable golden questions, Titan V2, section-800, hybrid;
+hit@6 / MRR@20 / evidence recall@6):
+
+| Filters | All questions | Cross-year (n=5) hit@6 |
+| --- | --- | --- |
+| None | 0.88 / 0.69 / 0.82 | — |
+| Oracle, one search | 0.92 / 0.81 / 0.92 | — |
+| Extracted, one search | 0.92 / 0.78 / 0.92 | 0.60 |
+| **Extracted, one search per entity** | **0.96 / 0.79 / 0.96** | **0.80** |
+
+- Extraction loses nothing against perfect labels: same hit@6 and evidence recall
+  as oracle filters. The lower MRR (0.78 vs 0.81) comes from the 4 questions that
+  name no year, where oracle labels still pin a year and extraction rightly doesn't.
+- One search per entity fixed msft-008 and beats oracle filters on hit@6. Single-fact
+  questions are unchanged (18/18, same MRR), so it costs nothing with one entity.
+  It is on by default.
+- Remaining miss: meta-002. Its evidence is in the top 20, but with 3 slots per year
+  the right chunk for one year ranks below 3. That is a ranking problem, so the
+  reranker is the fix, not more filter logic.
+
+**Instead of:**
+- *An LLM call (Claude Haiku, structured output)*, as the original design assumed.
+  It adds latency and cost per question and is non-deterministic, for no measured
+  gain: the rules make no errors on the golden set. Revisit if real traffic shows
+  phrasings the rules miss.
+- *One combined search for multi-entity questions.* Whichever company or year
+  matches the wording better takes most of the top 6; cmp-001 had evidence recall
+  0.5 even with perfect filters.
+
+**Known limitation:** a calendar date maps to its calendar year, not the company's
+fiscal year ("December 31, 2024" for Walmart should be FY2025). Fix if needed with a
+lookup against `documents.period_end`.
+
+## 2026-12-06 · Keep hybrid retrieval as the candidate generator, despite an oracle-filter dip
+
+**Chosen:** hybrid (dense + keyword, RRF) produces the 20 candidates; the reranker
+(next) picks the final 6. RRF weights stay equal.
+
+**Evidence** (24 answerable golden questions, Titan V2, section-800 chunks;
+hit@6 / MRR@20 / evidence recall@6):
+
+| Retriever | No filters | Oracle ticker/year filters |
+| --- | --- | --- |
+| Dense | 0.83 / 0.62 / 0.81 | 0.96 / 0.79 / 0.94 |
+| Keyword | 0.63 / 0.51 / 0.58 | 0.83 / 0.61 / 0.79 |
+| Hybrid | 0.88 / 0.69 / 0.82 | 0.92 / 0.81 / 0.92 |
+
+- **Wins:** exact-term questions. msft-002 and wmt-001 rank 8 → 1, jpm-001 goes from
+  outside the top 20 to rank 4, msft-006 12 → 4. Hybrid has evidence in the top 20
+  for 24/24 questions (dense: 23/24), which is what a reranker needs.
+- **Losses:** where keyword search finds nothing relevant, its noise still scores.
+  A chunk at dense #1 only gets 1/61 ≈ 0.016, while one at keyword #1 + dense #20
+  gets ≈ 0.029. msft-003 1 → 7, nvda-001 5 → 10, aapl-002 1 → 5. With oracle filters,
+  cross-year questions lose a year's evidence (msft-008, meta-002), because keyword
+  favours one year's wording.
+
+**Instead of:**
+- *Dense only.* Loses the exact-term wins and jpm-001 entirely.
+- *Weighting RRF toward dense.* Might recover the four losses on paper, but tuning a
+  weight on 24 questions is overfitting.
+
+**Expected fixes:** the cross-encoder reranker reads question and chunk together
+(should restore msft-003 / nvda-001); one filtered search per year or company
+(task 1b) guarantees each year's evidence a slot. Revisit RRF weighting only if
+both still leave a measurable gap.
+
+## 2026-12-06 · Keyword search: Postgres full text with `ts_rank`, OR-ed query terms
+
+**Chosen:** keyword search over the generated `chunks.tsv` column. The question's
+stemmed, non-stop-word lexemes are OR-ed into one `tsquery`, and matches are
+ranked with `ts_rank`.
+
+**Instead of:**
+- *BM25* (`pg_search` / ParadeDB, or `rank-bm25` in memory). True BM25 weights rare
+  terms (IDF), but `pg_search` is not available on standard RDS, and an in-memory
+  index is rebuilt in every container and cannot be shared across ECS tasks.
+  Hybrid retrieval fuses by rank (RRF), so the keyword side only has to rank
+  exact-term matches well, not produce calibrated scores.
+- *`websearch_to_tsquery` / `plainto_tsquery`*. Both AND every word, so a
+  natural-language question ("What was Meta's headcount at the end of 2025?")
+  matches almost no chunk.
+- *`ts_rank_cd`* (cover density). Measured on the 24 answerable golden questions
+  (approximate local chunking): hit@6 0.29 vs 0.54 for `ts_rank` without filters,
+  0.67 vs 0.79 with oracle filters. Cover density rewards query words that sit
+  close together, which suits short phrase queries, not a long OR of scattered
+  words. Length-normalised variants were no better.
+
+**Revisit if:** eval shows keyword recall is the bottleneck in hybrid retrieval;
+then try `pg_search` on self-managed Postgres, or an external BM25 index.
+
+## 2026-12-06 · Fusion: Reciprocal Rank Fusion, k = 60
+
+**Chosen:** RRF over the dense and keyword top-20 lists, score = Σ 1/(60 + rank).
+
+**Instead of:** a weighted sum of normalised scores, which needs cosine similarity
+and full-text scores on one scale and a weight to tune on 24 questions (an
+overfitting risk). k = 60 is the value from Cormack et al. (2009); not tuned.

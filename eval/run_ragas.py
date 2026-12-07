@@ -2,6 +2,8 @@
 
 Usage:
     python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json
+    python eval/run_ragas.py ... --pipeline rag              # Week 3 pipeline (generation/chain.py)
+    python eval/run_ragas.py ... --pipeline rag --no-ragas   # refusals and citations only, no judge
 
 Each dataset line has at least {"question", "ground_truth"}; golden rows also
 carry "type" (single_fact | cross_year | unanswerable) and evidence quotes.
@@ -64,8 +66,10 @@ def is_unanswerable(row):
     return row.get("type") == "unanswerable"
 
 
-def run_pipeline(questions):
+def run_pipeline(questions, pipeline="naive"):
     """Return [{"answer", "contexts", "sources"}] for each question, in order."""
+    if pipeline == "rag":
+        return run_rag_pipeline(questions)
     from rag_app.naive.pipeline import NaivePipeline
 
     pipe = NaivePipeline()
@@ -76,8 +80,61 @@ def run_pipeline(questions):
     return results
 
 
+def run_rag_pipeline(questions):
+    """Week 3 pipeline: filters, hybrid retrieval, reranking, abstain gate, cited answer."""
+    import asyncio
+
+    from rag_app.generation.chain import build_pipeline
+    from rag_app.retrieval.hybrid import open_pool
+
+    async def run():
+        pool = await open_pool()
+        try:
+            pipe = await build_pipeline(pool)
+            out = []
+            for i, q in enumerate(questions, 1):
+                print(f"[{i}/{len(questions)}] {q}", file=sys.stderr)
+                ans = await pipe.answer(q)
+                v = ans.validation
+                out.append(
+                    {
+                        "answer": ans.text,
+                        "contexts": ans.contexts,
+                        "sources": [
+                            f"[{s.n}] {s.ticker} FY{s.fiscal_year} Item {s.item}"
+                            for s in ans.passages
+                            if s.n in ans.cited
+                        ],
+                        "refusal_reason": ans.reason,
+                        "citations": None
+                        if v is None
+                        else {
+                            "valid": not (v.invalid or v.uncited),
+                            "invalid": v.invalid,
+                            "uncited": v.uncited,
+                            "unverified_numbers": v.unverified_numbers,
+                        },
+                        "timings_ms": ans.timings_ms,
+                    }
+                )
+            return out
+        finally:
+            await pool.close()
+
+    return asyncio.run(run())
+
+
+def citation_scores(results):
+    """Share of answered questions whose citations all point at real passages and
+    cover every sentence with a figure. Only the rag pipeline reports citations."""
+    checked = [r["citations"] for r in results if r.get("citations")]
+    if not checked:
+        return {}
+    return {"citations_valid": sum(c["valid"] for c in checked) / len(checked)}
+
+
 def refusal_scores(rows, results):
-    from rag_app.naive.pipeline import NOT_FOUND
+    from rag_app.generation.prompts import NOT_FOUND
 
     refused = [r["answer"].strip() == NOT_FOUND for r in results]
     unans = [ok for row, ok in zip(rows, refused, strict=True) if is_unanswerable(row)]
@@ -207,6 +264,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument(
+        "--pipeline",
+        choices=["naive", "rag"],
+        default="naive",
+        help="naive = Week 1 baseline; rag = hybrid + rerank + cited generation",
+    )
+    parser.add_argument(
+        "--no-ragas",
+        action="store_true",
+        help="Skip the LLM judge: refusal and citation scores only",
+    )
     args = parser.parse_args()
 
     rows = load_rows(args.dataset)
@@ -216,12 +284,13 @@ def main():
         )
         scores, detail = PLACEHOLDER_SCORES, []
     else:
-        results = run_pipeline([r["question"] for r in rows])
+        results = run_pipeline([r["question"] for r in rows], args.pipeline)
         scores, refused = refusal_scores(rows, results)
+        scores.update(citation_scores(results))
 
         answerable = [i for i, r in enumerate(rows) if not is_unanswerable(r)]
         per_row = {}
-        if answerable:
+        if answerable and not args.no_ragas:
             means, row_scores = ragas_scores(
                 [rows[i] for i in answerable], [results[i] for i in answerable]
             )
@@ -237,6 +306,9 @@ def main():
                 "answer": res["answer"],
                 "sources": res.get("sources"),
                 "refused": refused[i],
+                "refusal_reason": res.get("refusal_reason"),
+                "citations": res.get("citations"),
+                "timings_ms": res.get("timings_ms"),
                 "scores": per_row.get(i, {}),
             }
             for i, (row, res) in enumerate(zip(rows, results, strict=True))

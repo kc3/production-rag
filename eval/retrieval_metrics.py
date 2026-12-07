@@ -10,7 +10,18 @@ any chunking strategy. Unanswerable rows are skipped (nothing to find).
     python eval/retrieval_metrics.py --dataset eval/dataset.jsonl --out eval/retrieval.json
 
     # Same, but with each row's ticker/year as filters (an upper bound for Week 3's filter extraction):
-    python eval/retrieval_metrics.py ... --oracle-filters
+    python eval/retrieval_metrics.py ... --filters oracle
+
+    # Filters extracted from each question (task 1b), with one search per entity:
+    python eval/retrieval_metrics.py ... --retriever hybrid --filters extracted
+
+    # Hybrid candidates reranked by a cross-encoder (task 2):
+    python eval/retrieval_metrics.py ... --retriever hybrid --filters extracted --rerank bedrock:cohere.rerank-v3-5:0
+    python eval/retrieval_metrics.py ... --retriever hybrid --filters extracted --rerank local:BAAI/bge-reranker-v2-m3
+
+    # Keyword-only or hybrid (dense + keyword, fused with RRF):
+    python eval/retrieval_metrics.py ... --retriever keyword
+    python eval/retrieval_metrics.py ... --retriever hybrid
 
     # Week 1 naive index (NumPy, 512-token chunks); build it for all tickers first:
     python eval/retrieval_metrics.py ... --retriever naive
@@ -25,8 +36,10 @@ import asyncio
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -110,36 +123,66 @@ def _as_tuple(value: Any) -> tuple | None:
 # --- Retrievers -----------------------------------------------------------------
 
 
-def retrieve_pgvector(
+def retrieve_db(
     rows: Sequence[dict[str, Any]], args: argparse.Namespace
 ) -> list[list[Retrieved]]:
-    import psycopg
-
+    """Dense (pgvector), keyword (full text) or hybrid (both, fused with RRF) search in Postgres."""
     from rag_app.providers.embed import get_embedder
+    from rag_app.retrieval.filters import extract_filters
+    from rag_app.retrieval.hybrid import HybridRetriever, open_pool, search_per_entity
+    from rag_app.retrieval.keyword import keyword_search
+    from rag_app.retrieval.rerank import RerankingRetriever, get_reranker
     from rag_app.retrieval.vector import Filters, VectorRetriever
 
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        raise SystemExit(
-            "Set DATABASE_URL, e.g. postgresql://rag:rag@localhost:5432/rag"
-        )
-    embedder = get_embedder(args.embedder)
-    args.embedder = embedder.model
+    embedder = None if args.retriever == "keyword" else get_embedder(args.embedder)
+    args.embedder = embedder.model if embedder else None
+    reranker = get_reranker(args.rerank)
+    args.rerank = reranker.model if reranker else "none"
+    args.latencies_ms = []
 
     async def run() -> list[list[Retrieved]]:
-        out = []
-        async with await psycopg.AsyncConnection.connect(url) as conn:
-            retriever = VectorRetriever(conn, embedder, args.chunker)
+        pool = await open_pool()
+        try:
+            if reranker:  # load the model / open the connection outside the timings
+                await reranker.score("warm up", ["warm up"])
+            out = []
             for row in rows:
+                q = row["question"]
                 filters = None
-                if args.oracle_filters:
+                if args.filters == "oracle":
                     filters = Filters(
                         tickers=_as_tuple(row.get("ticker")),
                         fiscal_years=_as_tuple(row.get("fiscal_year")),
                     )
-                hits = await retriever.search(row["question"], args.depth, filters)
+                elif args.filters == "extracted":
+                    filters = extract_filters(q)
+                async with pool.connection() as conn:
+                    if args.retriever == "hybrid":
+                        retriever = HybridRetriever(pool, embedder, args.chunker)
+
+                        async def search(question, k, f, r=retriever):
+                            return [x.hit for x in await r.search(question, k, f)]
+
+                    elif args.retriever == "keyword":
+
+                        async def search(question, k, f, c=conn):
+                            return await keyword_search(c, question, args.chunker, k, f)
+
+                    else:
+                        search = VectorRetriever(conn, embedder, args.chunker).search
+                    if reranker:
+                        search = RerankingRetriever(search, reranker, args.depth).search
+                    started = time.perf_counter()
+                    if args.per_entity:
+                        hits = await search_per_entity(search, q, args.depth, filters)
+                    else:
+                        hits = await search(q, args.depth, filters)
+                    args.latencies_ms.append((time.perf_counter() - started) * 1000)
+                    hits = [getattr(h, "hit", h) for h in hits]
                 out.append([Retrieved(h.ticker, h.fiscal_year, h.text) for h in hits])
-        return out
+            return out
+        finally:
+            await pool.close()
 
     return asyncio.run(run())
 
@@ -149,8 +192,10 @@ def retrieve_naive(
 ) -> list[list[Retrieved]]:
     from rag_app.naive.pipeline import EMBED_MODEL, NaivePipeline
 
-    if args.oracle_filters:
-        raise SystemExit("--oracle-filters is only supported with --retriever pgvector")
+    if args.filters != "none":
+        raise SystemExit("--filters is not supported with --retriever naive")
+    if args.rerank != "none":
+        raise SystemExit("--rerank is not supported with --retriever naive")
     pipe = NaivePipeline()
     args.embedder, args.chunker = f"naive:{EMBED_MODEL}", "fixed-512"
     return [
@@ -176,7 +221,9 @@ def record(metrics: dict[str, Any], args: argparse.Namespace) -> None:
         "kind": "retrieval",
         "retriever": args.retriever,
         "chunker": args.chunker,
-        "oracle_filters": args.oracle_filters,
+        "filters": args.filters,
+        "per_entity": args.per_entity,
+        "rerank": args.rerank,
         "depth": args.depth,
     }
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
@@ -186,22 +233,75 @@ def record(metrics: dict[str, Any], args: argparse.Namespace) -> None:
         )
 
 
+def filter_accuracy(path: str | Path) -> dict[str, dict[str, int]]:
+    """Extracted vs labelled ticker/year on every golden row, unanswerable ones included.
+
+    "none" = nothing extracted (no filter applied, recall is safe); "wrong" = a filter
+    that disagrees with the label (can hide the evidence). Questions about years
+    outside the corpus are labelled None and count as "wrong" by design.
+    """
+    from rag_app.retrieval.filters import extract_filters
+
+    def norm(v: Any) -> tuple | None:
+        return None if v is None else tuple(sorted(v if isinstance(v, list) else [v]))
+
+    out = {f: {"exact": 0, "none": 0, "wrong": 0} for f in ("ticker", "year")}
+    for line in Path(path).read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        got = extract_filters(row["question"])
+        for field, value, label in (
+            ("ticker", got.tickers, norm(row.get("ticker"))),
+            ("year", got.fiscal_years, norm(row.get("fiscal_year"))),
+        ):
+            out[field][
+                "exact" if value == label else "none" if value is None else "wrong"
+            ] += 1
+    return out
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="eval/dataset.jsonl")
     ap.add_argument("--out", default="eval/retrieval.json")
-    ap.add_argument("--retriever", choices=["pgvector", "naive"], default="pgvector")
+    ap.add_argument(
+        "--retriever",
+        choices=["pgvector", "keyword", "hybrid", "naive"],
+        default="pgvector",
+        help="pgvector = dense only; keyword = full text only; hybrid = both fused with RRF",
+    )
     ap.add_argument("--embedder", help='e.g. "ollama:bge-m3"; defaults to RAG_EMBEDDER')
     ap.add_argument("--chunker", default="section-800")
     ap.add_argument(
-        "--oracle-filters", action="store_true", help="Filter by each row's ticker/year"
+        "--filters",
+        choices=["none", "extracted", "oracle"],
+        default="none",
+        help="none; extracted from the question (rag_app.retrieval.filters); oracle = row labels",
+    )
+    ap.add_argument(
+        "--oracle-filters", action="store_true", help="Same as --filters oracle"
+    )
+    ap.add_argument(
+        "--no-per-entity",
+        dest="per_entity",
+        action="store_false",
+        help="Single search even when filters name several companies or years",
+    )
+    ap.add_argument(
+        "--rerank",
+        default="none",
+        help='Rerank each search\'s candidates, e.g. "bedrock:cohere.rerank-v3-5:0" or "local:BAAI/bge-reranker-v2-m3"',
     )
     ap.add_argument("--depth", type=int, default=DEPTH)
     ap.add_argument("--record", action="store_true", help="Store the run in eval_runs")
     args = ap.parse_args(argv)
+    if args.oracle_filters:
+        args.filters = "oracle"
+    args.oracle_filters = args.filters == "oracle"
 
     rows = load_rows(args.dataset)
-    fetch = retrieve_pgvector if args.retriever == "pgvector" else retrieve_naive
+    fetch = retrieve_naive if args.retriever == "naive" else retrieve_db
     all_hits = fetch(rows, args)
 
     scored, detail = [], []
@@ -217,11 +317,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     metrics = aggregate(scored)
+    if args.filters == "extracted":
+        metrics["filter_accuracy"] = filter_accuracy(args.dataset)
+    lat = getattr(args, "latencies_ms", [])
+    if lat:
+        metrics["latency_ms"] = {
+            "p50": round(statistics.median(lat)),
+            "p95": round(statistics.quantiles(lat, n=20)[-1])
+            if len(lat) > 1
+            else round(lat[0]),
+        }
     result = {
         "retriever": args.retriever,
         "embedder": args.embedder,
         "chunker": args.chunker,
-        "oracle_filters": args.oracle_filters,
+        "filters": args.filters,
+        "per_entity": args.per_entity,
+        "rerank": getattr(args, "rerank", "none"),
         **metrics,
     }
     out = Path(args.out)

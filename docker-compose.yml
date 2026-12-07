@@ -54,6 +54,7 @@ services:
       RAG_OLLAMA_URL: ${RAG_OLLAMA_URL:-http://host.docker.internal:11434/v1}
       AWS_PROFILE: ${AWS_PROFILE:-rag-admin}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+      LOG_FORMAT: json # one JSON object per line, as on ECS
     volumes:
       - ~/.aws:/root/.aws:ro # reuse your `aws sso login` session; no keys in the image
       - ./data:/app/data
