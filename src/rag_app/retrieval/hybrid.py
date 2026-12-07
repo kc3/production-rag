@@ -1,6 +1,7 @@
 """Hybrid retrieval: dense and keyword search run concurrently, fused with Reciprocal Rank Fusion.
 
     python -m rag_app.retrieval.hybrid "How fast did Azure grow?" --ticker MSFT --year 2025
+    python -m rag_app.retrieval.hybrid "How did AWS growth in 2025 compare with 2024?" --extract
 
 RRF (Cormack et al., 2009) scores each chunk by summing 1 / (k + rank) over the
 rankings it appears in, with k = 60. It uses ranks only, so cosine similarity and
@@ -16,14 +17,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import itertools
 import os
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from rag_app.ingest.chunking import CHUNKER
+from rag_app.retrieval.filters import extract_filters, split_entities
 from rag_app.retrieval.keyword import keyword_search
 from rag_app.retrieval.vector import DEFAULT_K, Filters, Hit, dense_search
 
@@ -62,6 +65,41 @@ def rrf(rankings: Mapping[str, Sequence[Hit]], k: int = RRF_K) -> list[FusedHit]
     return sorted(
         fused, key=lambda f: (-f.score, min(f.ranks.values()), f.hit.chunk_id)
     )
+
+
+def interleave(rankings: Sequence[Sequence[Any]], k: int) -> list[Any]:
+    """Round-robin merge (rank 1 of each list, then rank 2, ...), skipping duplicate chunks.
+
+    Used for multi-entity questions so every company or year gets a slot near the top,
+    whichever search happens to have the higher scores.
+    """
+
+    def chunk_id(x: Any) -> int:
+        return x.hit.chunk_id if isinstance(x, FusedHit) else x.chunk_id
+
+    out: list[Any] = []
+    seen: set[int] = set()
+    for row in itertools.zip_longest(*rankings):
+        for x in row:
+            if x is not None and chunk_id(x) not in seen:
+                seen.add(chunk_id(x))
+                out.append(x)
+    return out[:k]
+
+
+async def search_per_entity(
+    search: Callable[[str, int, Filters | None], Awaitable[Sequence[Any]]],
+    question: str,
+    k: int,
+    filters: Filters | None,
+) -> list[Any]:
+    """One search per (company, year) pair when the question names several, merged by
+    interleaving; otherwise a single search. Works with any retriever's `search`."""
+    entities = split_entities(filters)
+    if not entities:
+        return list(await search(question, k, filters))
+    rankings = await asyncio.gather(*(search(question, k, e) for e in entities))
+    return interleave(rankings, k)
 
 
 async def open_pool(url: str | None = None, max_size: int = 4) -> Any:
@@ -127,13 +165,22 @@ async def _cli(args: argparse.Namespace) -> None:
         fiscal_years=tuple(args.year) if args.year else None,
         items=tuple(args.item) if args.item else None,
     )
+    if args.extract:
+        filters = extract_filters(args.question)
+        print(
+            f"Extracted filters: tickers={filters.tickers} years={filters.fiscal_years}"
+        )
+        entities = split_entities(filters)
+        if entities:
+            print(
+                f"One search per entity: {[(e.tickers, e.fiscal_years) for e in entities]}"
+            )
     embedder = get_embedder(args.embedder)
     pool = await open_pool()
     try:
+        retriever = HybridRetriever(pool, embedder, args.chunker)
         started = time.perf_counter()
-        hits = await HybridRetriever(pool, embedder, args.chunker).search(
-            args.question, args.k, filters
-        )
+        hits = await search_per_entity(retriever.search, args.question, args.k, filters)
         ms = (time.perf_counter() - started) * 1000
     finally:
         await pool.close()
@@ -159,6 +206,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--ticker", action="append")
     ap.add_argument("--year", type=int, action="append")
     ap.add_argument("--item", action="append", help="1, 1A or 7")
+    ap.add_argument(
+        "--extract",
+        action="store_true",
+        help="Extract ticker/year filters from the question",
+    )
     ap.add_argument("--embedder", help='Defaults to RAG_EMBEDDER, e.g. "ollama:bge-m3"')
     ap.add_argument("--chunker", default=CHUNKER)
     asyncio.run(_cli(ap.parse_args(argv)))

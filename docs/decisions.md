@@ -4,6 +4,85 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-06 · Filter extraction by rules, plus one search per entity
+
+**Chosen:** `rag_app.retrieval.filters` extracts tickers (names, products such as AWS,
+Azure and iPhone, and tickers) and fiscal years ("fiscal year 2025", "FY25", dates,
+ranges such as "from 2023 to 2025") with regular expressions. Nothing mentioned
+means no filter. When a question names 2–4 (company, year) pairs, one filtered
+search runs per pair and the results are interleaved, so each gets a top slot.
+
+**Evidence:** on all 30 golden questions, tickers are exact 30/30. Years are exact
+24/30; the other 6 are 4 questions that name no year (no filter, by design) and 2
+about years outside the corpus (2027, 2028), kept so retrieval returns nothing and
+the abstain gate can refuse. No wrong filters.
+
+**Result** (24 answerable golden questions, Titan V2, section-800, hybrid;
+hit@6 / MRR@20 / evidence recall@6):
+
+| Filters | All questions | Cross-year (n=5) hit@6 |
+| --- | --- | --- |
+| None | 0.88 / 0.69 / 0.82 | — |
+| Oracle, one search | 0.92 / 0.81 / 0.92 | — |
+| Extracted, one search | 0.92 / 0.78 / 0.92 | 0.60 |
+| **Extracted, one search per entity** | **0.96 / 0.79 / 0.96** | **0.80** |
+
+- Extraction loses nothing against perfect labels: same hit@6 and evidence recall
+  as oracle filters. The lower MRR (0.78 vs 0.81) comes from the 4 questions that
+  name no year, where oracle labels still pin a year and extraction rightly doesn't.
+- One search per entity fixed msft-008 and beats oracle filters on hit@6. Single-fact
+  questions are unchanged (18/18, same MRR), so it costs nothing with one entity.
+  It is on by default.
+- Remaining miss: meta-002. Its evidence is in the top 20, but with 3 slots per year
+  the right chunk for one year ranks below 3. That is a ranking problem, so the
+  reranker is the fix, not more filter logic.
+
+**Instead of:**
+- *An LLM call (Claude Haiku, structured output)*, as the original design assumed.
+  It adds latency and cost per question and is non-deterministic, for no measured
+  gain: the rules make no errors on the golden set. Revisit if real traffic shows
+  phrasings the rules miss.
+- *One combined search for multi-entity questions.* Whichever company or year
+  matches the wording better takes most of the top 6; cmp-001 had evidence recall
+  0.5 even with perfect filters.
+
+**Known limitation:** a calendar date maps to its calendar year, not the company's
+fiscal year ("December 31, 2024" for Walmart should be FY2025). Fix if needed with a
+lookup against `documents.period_end`.
+
+## 2026-12-06 · Keep hybrid retrieval as the candidate generator, despite an oracle-filter dip
+
+**Chosen:** hybrid (dense + keyword, RRF) produces the 20 candidates; the reranker
+(next) picks the final 6. RRF weights stay equal.
+
+**Evidence** (24 answerable golden questions, Titan V2, section-800 chunks;
+hit@6 / MRR@20 / evidence recall@6):
+
+| Retriever | No filters | Oracle ticker/year filters |
+| --- | --- | --- |
+| Dense | 0.83 / 0.62 / 0.81 | 0.96 / 0.79 / 0.94 |
+| Keyword | 0.63 / 0.51 / 0.58 | 0.83 / 0.61 / 0.79 |
+| Hybrid | 0.88 / 0.69 / 0.82 | 0.92 / 0.81 / 0.92 |
+
+- **Wins:** exact-term questions. msft-002 and wmt-001 rank 8 → 1, jpm-001 goes from
+  outside the top 20 to rank 4, msft-006 12 → 4. Hybrid has evidence in the top 20
+  for 24/24 questions (dense: 23/24), which is what a reranker needs.
+- **Losses:** where keyword search finds nothing relevant, its noise still scores.
+  A chunk at dense #1 only gets 1/61 ≈ 0.016, while one at keyword #1 + dense #20
+  gets ≈ 0.029. msft-003 1 → 7, nvda-001 5 → 10, aapl-002 1 → 5. With oracle filters,
+  cross-year questions lose a year's evidence (msft-008, meta-002), because keyword
+  favours one year's wording.
+
+**Instead of:**
+- *Dense only.* Loses the exact-term wins and jpm-001 entirely.
+- *Weighting RRF toward dense.* Might recover the four losses on paper, but tuning a
+  weight on 24 questions is overfitting.
+
+**Expected fixes:** the cross-encoder reranker reads question and chunk together
+(should restore msft-003 / nvda-001); one filtered search per year or company
+(task 1b) guarantees each year's evidence a slot. Revisit RRF weighting only if
+both still leave a measurable gap.
+
 ## 2026-12-06 · Keyword search: Postgres full text with `ts_rank`, OR-ed query terms
 
 **Chosen:** keyword search over the generated `chunks.tsv` column. The question's
