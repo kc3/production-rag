@@ -40,7 +40,9 @@ def test_main_scores_answerable_with_ragas_and_unanswerable_by_refusal(
     monkeypatch.setattr(
         run_ragas,
         "run_pipeline",
-        lambda qs: [{"answer": a, "contexts": ["ctx"], "sources": []} for a in answers],
+        lambda qs, pipeline="naive": [
+            {"answer": a, "contexts": ["ctx"], "sources": []} for a in answers
+        ],
     )
     seen = {}
 

@@ -4,6 +4,43 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-07 · Abstain by retrieval result and by the model, not by reranker score
+
+**Chosen:** the pipeline refuses ("Not found in the filings.") in four places:
+no passages retrieved (a year outside the corpus, so no LLM call); the model
+replies with the exact refusal, as the prompt requires when the passages lack
+the specific fact; or the answer has no valid citation. The fourth, a minimum
+reranker score (`RAG_MIN_RERANK_SCORE`), is built but left unset.
+
+**Evidence** (all 30 golden questions, Cohere-reranked hybrid, Claude Haiku 4.5):
+
+| | Result |
+| --- | --- |
+| Refusal accuracy (6 unanswerable) | **1.00** (0.00 for the Week 1 baseline): 2 by no passages, 4 by the model |
+| False refusals (24 answerable) | **0** |
+| Citations valid (24 answered) | 0.92 before the fix below, 1.00 expected after |
+| Latency per question | retrieve ~430 ms p50, generate ~950 ms p50 |
+
+Top reranker score per question (`python -m rag_app.generation.chain --calibrate`):
+answerable 0.62–0.98, unanswerable 0.70–0.77. The ranges overlap, so no
+threshold refuses any unanswerable question without also refusing answerable
+ones (cmp-001 0.62, amzn-002 0.76, msft-008 0.77). The unanswerable questions
+retrieve the right section (Microsoft's headcount passage for "employees in
+India"); the passage is relevant but lacks the specific figure, and only reading
+it tells you that.
+
+**Instead of:**
+- *A score threshold.* Would refuse 3 answerable questions before it caught a
+  single unanswerable one. Kept available for traffic with clearer misses.
+- *A separate "is this answerable?" LLM call.* Doubles LLM calls for a job the
+  answer call already does at 6/6.
+
+**Citation check fix:** both invalid answers (googl-002, cmp-001) were the
+model doing what rule 4 asks, showing a calculation ("166,000 - 36,000 =
+130,000") in a sentence without a citation. A sentence with shown arithmetic now
+needs no citation; its inputs must appear in a passage the answer cites, and
+its result is not checked.
+
 ## 2026-12-07 · Rerank with Cohere Rerank 3.5 on Bedrock; bge-reranker-v2-m3 for local only
 
 **Chosen:** hybrid retrieval returns 20 candidates per (company, year) search;
