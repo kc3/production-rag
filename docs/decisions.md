@@ -4,6 +4,47 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-07 · Rerank with Cohere Rerank 3.5 on Bedrock; bge-reranker-v2-m3 for local only
+
+**Chosen:** hybrid retrieval returns 20 candidates per (company, year) search;
+Cohere Rerank 3.5 (`bedrock:cohere.rerank-v3-5:0`) reorders each search's
+candidates before the per-entity interleave, and the top 6 go to the LLM. It is
+the default `RAG_RERANKER`: IAM auth, no API key, and nothing to host on Fargate.
+
+**Evidence** (24 answerable golden questions, Titan V2, section-800, hybrid with
+extracted filters and one search per entity; hit@6 / MRR@20 / evidence recall@6,
+latency per question on a MacBook against us-east-1):
+
+| Reranker | All questions | Cross-year (n=5) | Single-fact (n=18) MRR | p50 / p95 |
+| --- | --- | --- | --- | --- |
+| None | 0.96 / 0.79 / 0.96 | 0.80 / 0.65 / 0.80 | 0.81 | — |
+| **Cohere Rerank 3.5 (Bedrock)** | **1.00 / 0.90 / 0.98** | **1.00 / 0.77 / 0.90** | 0.93 | 528 / 2,145 ms |
+| bge-reranker-v2-m3 (local, Apple GPU) | 0.96 / 0.85 / 0.96 | 0.80 / 0.54 / 0.80 | **0.97** | 3,209 / 8,346 ms |
+
+- Cohere fixes meta-002, the last miss: every question now has evidence in the
+  top 6, and MRR rises 0.79 → 0.90.
+- bge ranks single-fact questions slightly better (0.97 vs 0.93 MRR, about one
+  question's rank), but it makes cross-year questions worse than no reranking
+  (MRR 0.65 → 0.54, meta-002 still missed, cmp-001 drops to rank 3), and it is
+  6× slower at p50 on a Mac GPU. On a Fargate CPU it would be slower still.
+- Reranking runs inside each entity's search, so the per-entity guarantee holds:
+  a year's evidence can move up within its own slots but cannot be pushed out.
+
+**Instead of:**
+- *No reranker.* Leaves meta-002 out of the top 6 and the right chunk at #1 for
+  only about two thirds of questions.
+- *bge-reranker-v2-m3 in production.* Worse on comparison questions and too slow
+  without a GPU; hosting a GPU for it would cost more than Cohere's per-query
+  price (~$2 per 1,000 queries) at this traffic. Kept as `local:` for offline
+  work and the Project 2 local-model comparison.
+- *Cohere's own API.* Same model, but needs a key in Secrets Manager and traffic
+  leaving AWS. Kept as `cohere:` for running outside AWS.
+
+**Watch:** p95 of 2.1 s comes from multi-entity questions (one rerank call per
+entity) and cold calls. Week 4's ablation adds a depth-10 row; if recall holds,
+fewer candidates per search cuts that tail. Telemetry will show the real split
+between retrieval and reranking.
+
 ## 2026-12-06 · Filter extraction by rules, plus one search per entity
 
 **Chosen:** `rag_app.retrieval.filters` extracts tickers (names, products such as AWS,

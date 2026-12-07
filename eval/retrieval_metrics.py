@@ -15,6 +15,10 @@ any chunking strategy. Unanswerable rows are skipped (nothing to find).
     # Filters extracted from each question (task 1b), with one search per entity:
     python eval/retrieval_metrics.py ... --retriever hybrid --filters extracted
 
+    # Hybrid candidates reranked by a cross-encoder (task 2):
+    python eval/retrieval_metrics.py ... --retriever hybrid --filters extracted --rerank bedrock:cohere.rerank-v3-5:0
+    python eval/retrieval_metrics.py ... --retriever hybrid --filters extracted --rerank local:BAAI/bge-reranker-v2-m3
+
     # Keyword-only or hybrid (dense + keyword, fused with RRF):
     python eval/retrieval_metrics.py ... --retriever keyword
     python eval/retrieval_metrics.py ... --retriever hybrid
@@ -32,8 +36,10 @@ import asyncio
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
+import time
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -125,14 +131,20 @@ def retrieve_db(
     from rag_app.retrieval.filters import extract_filters
     from rag_app.retrieval.hybrid import HybridRetriever, open_pool, search_per_entity
     from rag_app.retrieval.keyword import keyword_search
+    from rag_app.retrieval.rerank import RerankingRetriever, get_reranker
     from rag_app.retrieval.vector import Filters, VectorRetriever
 
     embedder = None if args.retriever == "keyword" else get_embedder(args.embedder)
     args.embedder = embedder.model if embedder else None
+    reranker = get_reranker(args.rerank)
+    args.rerank = reranker.model if reranker else "none"
+    args.latencies_ms = []
 
     async def run() -> list[list[Retrieved]]:
         pool = await open_pool()
         try:
+            if reranker:  # load the model / open the connection outside the timings
+                await reranker.score("warm up", ["warm up"])
             out = []
             for row in rows:
                 q = row["question"]
@@ -158,10 +170,15 @@ def retrieve_db(
 
                     else:
                         search = VectorRetriever(conn, embedder, args.chunker).search
+                    if reranker:
+                        search = RerankingRetriever(search, reranker, args.depth).search
+                    started = time.perf_counter()
                     if args.per_entity:
                         hits = await search_per_entity(search, q, args.depth, filters)
                     else:
                         hits = await search(q, args.depth, filters)
+                    args.latencies_ms.append((time.perf_counter() - started) * 1000)
+                    hits = [getattr(h, "hit", h) for h in hits]
                 out.append([Retrieved(h.ticker, h.fiscal_year, h.text) for h in hits])
             return out
         finally:
@@ -177,6 +194,8 @@ def retrieve_naive(
 
     if args.filters != "none":
         raise SystemExit("--filters is not supported with --retriever naive")
+    if args.rerank != "none":
+        raise SystemExit("--rerank is not supported with --retriever naive")
     pipe = NaivePipeline()
     args.embedder, args.chunker = f"naive:{EMBED_MODEL}", "fixed-512"
     return [
@@ -204,6 +223,7 @@ def record(metrics: dict[str, Any], args: argparse.Namespace) -> None:
         "chunker": args.chunker,
         "filters": args.filters,
         "per_entity": args.per_entity,
+        "rerank": args.rerank,
         "depth": args.depth,
     }
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
@@ -268,6 +288,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_false",
         help="Single search even when filters name several companies or years",
     )
+    ap.add_argument(
+        "--rerank",
+        default="none",
+        help='Rerank each search\'s candidates, e.g. "bedrock:cohere.rerank-v3-5:0" or "local:BAAI/bge-reranker-v2-m3"',
+    )
     ap.add_argument("--depth", type=int, default=DEPTH)
     ap.add_argument("--record", action="store_true", help="Store the run in eval_runs")
     args = ap.parse_args(argv)
@@ -294,12 +319,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     metrics = aggregate(scored)
     if args.filters == "extracted":
         metrics["filter_accuracy"] = filter_accuracy(args.dataset)
+    lat = getattr(args, "latencies_ms", [])
+    if lat:
+        metrics["latency_ms"] = {
+            "p50": round(statistics.median(lat)),
+            "p95": round(statistics.quantiles(lat, n=20)[-1])
+            if len(lat) > 1
+            else round(lat[0]),
+        }
     result = {
         "retriever": args.retriever,
         "embedder": args.embedder,
         "chunker": args.chunker,
         "filters": args.filters,
         "per_entity": args.per_entity,
+        "rerank": getattr(args, "rerank", "none"),
         **metrics,
     }
     out = Path(args.out)

@@ -74,8 +74,8 @@ def interleave(rankings: Sequence[Sequence[Any]], k: int) -> list[Any]:
     whichever search happens to have the higher scores.
     """
 
-    def chunk_id(x: Any) -> int:
-        return x.hit.chunk_id if isinstance(x, FusedHit) else x.chunk_id
+    def chunk_id(x: Any) -> int:  # Hit, or a wrapper with .hit (FusedHit, RerankedHit)
+        return getattr(x, "hit", x).chunk_id
 
     out: list[Any] = []
     seen: set[int] = set()
