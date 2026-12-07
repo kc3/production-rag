@@ -12,6 +12,10 @@ any chunking strategy. Unanswerable rows are skipped (nothing to find).
     # Same, but with each row's ticker/year as filters (an upper bound for Week 3's filter extraction):
     python eval/retrieval_metrics.py ... --oracle-filters
 
+    # Keyword-only or hybrid (dense + keyword, fused with RRF):
+    python eval/retrieval_metrics.py ... --retriever keyword
+    python eval/retrieval_metrics.py ... --retriever hybrid
+
     # Week 1 naive index (NumPy, 512-token chunks); build it for all tickers first:
     python eval/retrieval_metrics.py ... --retriever naive
 
@@ -110,26 +114,22 @@ def _as_tuple(value: Any) -> tuple | None:
 # --- Retrievers -----------------------------------------------------------------
 
 
-def retrieve_pgvector(
+def retrieve_db(
     rows: Sequence[dict[str, Any]], args: argparse.Namespace
 ) -> list[list[Retrieved]]:
-    import psycopg
-
+    """Dense (pgvector), keyword (full text) or hybrid (both, fused with RRF) search in Postgres."""
     from rag_app.providers.embed import get_embedder
+    from rag_app.retrieval.hybrid import HybridRetriever, open_pool
+    from rag_app.retrieval.keyword import keyword_search
     from rag_app.retrieval.vector import Filters, VectorRetriever
 
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        raise SystemExit(
-            "Set DATABASE_URL, e.g. postgresql://rag:rag@localhost:5432/rag"
-        )
-    embedder = get_embedder(args.embedder)
-    args.embedder = embedder.model
+    embedder = None if args.retriever == "keyword" else get_embedder(args.embedder)
+    args.embedder = embedder.model if embedder else None
 
     async def run() -> list[list[Retrieved]]:
-        out = []
-        async with await psycopg.AsyncConnection.connect(url) as conn:
-            retriever = VectorRetriever(conn, embedder, args.chunker)
+        pool = await open_pool()
+        try:
+            out = []
             for row in rows:
                 filters = None
                 if args.oracle_filters:
@@ -137,9 +137,26 @@ def retrieve_pgvector(
                         tickers=_as_tuple(row.get("ticker")),
                         fiscal_years=_as_tuple(row.get("fiscal_year")),
                     )
-                hits = await retriever.search(row["question"], args.depth, filters)
+                q = row["question"]
+                if args.retriever == "hybrid":
+                    fused = await HybridRetriever(pool, embedder, args.chunker).search(
+                        q, args.depth, filters
+                    )
+                    hits = [f.hit for f in fused]
+                else:
+                    async with pool.connection() as conn:
+                        if args.retriever == "keyword":
+                            hits = await keyword_search(
+                                conn, q, args.chunker, args.depth, filters
+                            )
+                        else:
+                            hits = await VectorRetriever(
+                                conn, embedder, args.chunker
+                            ).search(q, args.depth, filters)
                 out.append([Retrieved(h.ticker, h.fiscal_year, h.text) for h in hits])
-        return out
+            return out
+        finally:
+            await pool.close()
 
     return asyncio.run(run())
 
@@ -150,7 +167,7 @@ def retrieve_naive(
     from rag_app.naive.pipeline import EMBED_MODEL, NaivePipeline
 
     if args.oracle_filters:
-        raise SystemExit("--oracle-filters is only supported with --retriever pgvector")
+        raise SystemExit("--oracle-filters is not supported with --retriever naive")
     pipe = NaivePipeline()
     args.embedder, args.chunker = f"naive:{EMBED_MODEL}", "fixed-512"
     return [
@@ -190,7 +207,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="eval/dataset.jsonl")
     ap.add_argument("--out", default="eval/retrieval.json")
-    ap.add_argument("--retriever", choices=["pgvector", "naive"], default="pgvector")
+    ap.add_argument(
+        "--retriever",
+        choices=["pgvector", "keyword", "hybrid", "naive"],
+        default="pgvector",
+        help="pgvector = dense only; keyword = full text only; hybrid = both fused with RRF",
+    )
     ap.add_argument("--embedder", help='e.g. "ollama:bge-m3"; defaults to RAG_EMBEDDER')
     ap.add_argument("--chunker", default="section-800")
     ap.add_argument(
@@ -201,7 +223,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     rows = load_rows(args.dataset)
-    fetch = retrieve_pgvector if args.retriever == "pgvector" else retrieve_naive
+    fetch = retrieve_naive if args.retriever == "naive" else retrieve_db
     all_hits = fetch(rows, args)
 
     scored, detail = [], []
