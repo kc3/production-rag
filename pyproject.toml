@@ -19,6 +19,8 @@ dev = ["pytest", "pytest-asyncio", "ruff", "ragas==0.4.4", "langchain-aws", "htt
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+# Silences pytest-asyncio's deprecation warning; the tests use asyncio.run, not async fixtures.
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.alembic]
 # Migrations read DATABASE_URL from the environment (see migrations/env.py),

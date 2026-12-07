@@ -263,3 +263,80 @@ def test_get_chat_model_specs(monkeypatch):
         L.get_chat_model("gemini:pro")
     with pytest.raises(ValueError):
         L.get_chat_model("bedrock")
+
+
+def collect(agen):
+    async def go():
+        return [x async for x in agen]
+
+    return asyncio.run(go())
+
+
+def test_bedrock_chat_streams_deltas_then_completion():
+    class FakeBedrock:
+        def converse_stream(self, **kw):
+            return {
+                "stream": [
+                    {"messageStart": {"role": "assistant"}},
+                    {"contentBlockDelta": {"delta": {"text": "Hello "}}},
+                    {"contentBlockDelta": {"delta": {"text": "[1]."}}},
+                    {"messageStop": {"stopReason": "end_turn"}},
+                    {"metadata": {"usage": {"inputTokens": 9, "outputTokens": 3}}},
+                ]
+            }
+
+    out = collect(L.BedrockChat("m", client=FakeBedrock()).stream("s", "u"))
+    assert out == ["Hello ", "[1].", Completion("Hello [1].", 9, 3, "end_turn")]
+
+
+def test_bedrock_stream_reraises_errors():
+    class Broken:
+        def converse_stream(self, **kw):
+            raise RuntimeError("throttled")
+
+    with pytest.raises(RuntimeError, match="throttled"):
+        collect(L.BedrockChat("m", client=Broken()).stream("s", "u"))
+
+
+def test_openai_compatible_stream():
+    def chunk(text=None, finish=None, usage=None):
+        choices = (
+            []
+            if text is None and finish is None
+            else [
+                SimpleNamespace(
+                    delta=SimpleNamespace(content=text), finish_reason=finish
+                )
+            ]
+        )
+        return SimpleNamespace(choices=choices, usage=usage)
+
+    class FakeCompletions:
+        async def create(self, **kw):
+            assert kw["stream"] is True
+
+            async def gen():
+                for c in [
+                    chunk("Hi "),
+                    chunk("[1]", "stop"),
+                    chunk(usage=SimpleNamespace(prompt_tokens=4, completion_tokens=2)),
+                ]:
+                    yield c
+
+            return gen()
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    out = collect(L.OpenAICompatibleChat("q", client=client).stream("s", "u"))
+    assert out == ["Hi ", "[1]", Completion("Hi [1]", 4, 2, "stop")]
+
+
+def test_pipeline_stream_falls_back_to_complete():
+    pipe = C.RagPipeline(
+        searcher([reranked(0.9)]),
+        FakeLLM("Microsoft employed approximately 228,000 people [1]."),
+    )
+    events = collect(
+        pipe.stream("How many people did Microsoft employ in fiscal 2025?")
+    )
+    assert [e for e, _ in events] == ["sources", "delta", "done"]
+    assert events[-1][1].cited == [1]

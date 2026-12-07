@@ -18,14 +18,14 @@ import json
 import os
 import sys
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from rag_app.generation.citations import Validation, strip_invalid, validate
 from rag_app.generation.prompts import NOT_FOUND, SYSTEM_PROMPT, user_message
-from rag_app.providers.llm import ChatModel
+from rag_app.providers.llm import ChatModel, Completion
 from rag_app.retrieval.filters import extract_filters
 from rag_app.retrieval.hybrid import search_per_entity
 from rag_app.retrieval.vector import Filters, Hit
@@ -82,6 +82,9 @@ class RagPipeline:
         min_score: float | None = None,
     ) -> None:
         self.search, self.llm, self.k, self.min_score = search, llm, k, min_score
+        self.profile = (
+            llm.model
+        )  # build_pipeline sets the full stack, for logs and the cache
 
     async def retrieve(self, question: str) -> tuple[Filters, list[Any]]:
         filters = extract_filters(question)
@@ -89,55 +92,84 @@ class RagPipeline:
             await search_per_entity(self.search, question, self.k, filters)
         )
 
-    async def answer(self, question: str) -> Answer:
+    async def prepare(self, question: str) -> tuple[Answer, list[Hit]]:
+        """Retrieve and run the abstain gate. A set `reason` means refused before the LLM."""
         t0 = time.perf_counter()
         filters, results = await self.retrieve(question)
-        t1 = time.perf_counter()
         hits: list[Hit] = [getattr(r, "hit", r) for r in results]
         scores = [r.score if hasattr(r, "first_rank") else None for r in results]
-        passages = [
-            Source(n, h.chunk_id, h.ticker, h.fiscal_year, h.item, h.heading, s)
-            for n, (h, s) in enumerate(zip(hits, scores, strict=True), 1)
-        ]
         out = Answer(
             question,
             NOT_FOUND,
             True,
             None,
-            passages,
+            [
+                Source(n, h.chunk_id, h.ticker, h.fiscal_year, h.item, h.heading, s)
+                for n, (h, s) in enumerate(zip(hits, scores, strict=True), 1)
+            ],
             filters={"tickers": filters.tickers, "fiscal_years": filters.fiscal_years},
             contexts=[h.text for h in hits],
         )
-        out.timings_ms["retrieve"] = round((t1 - t0) * 1000)
-
+        out.timings_ms["retrieve"] = round((time.perf_counter() - t0) * 1000)
         top = max((s for s in scores if s is not None), default=None)
         if not hits:
             out.reason = "no_passages"
-            return out
-        if self.min_score is not None and top is not None and top < self.min_score:
+        elif self.min_score is not None and top is not None and top < self.min_score:
             out.reason = "low_score"
-            return out
+        return out, hits
 
-        completion = await self.llm.complete(
-            SYSTEM_PROMPT, user_message(question, hits), MAX_TOKENS
-        )
-        out.timings_ms["generate"] = round((time.perf_counter() - t1) * 1000)
+    def finish(self, out: Answer, completion: Completion, generate_ms: float) -> Answer:
+        """Turn the model's reply into the final answer: refusal, citation check, cleanup."""
+        out.timings_ms["generate"] = round(generate_ms)
         out.usage = {
             "input_tokens": completion.input_tokens,
             "output_tokens": completion.output_tokens,
         }
-        text = completion.text
-        if text.strip() == NOT_FOUND or text.strip().startswith(NOT_FOUND):
+        text = completion.text.strip()
+        if text.startswith(NOT_FOUND):
             out.reason = "model"
             return out
-
         out.validation = validate(text, out.contexts)
         if not out.validation.grounded:
             out.reason = "uncited"
             return out
-        out.text = strip_invalid(text, len(hits))
+        out.text = strip_invalid(text, len(out.contexts))
         out.refused, out.cited = False, out.validation.cited
         return out
+
+    async def answer(self, question: str) -> Answer:
+        out, hits = await self.prepare(question)
+        if out.reason:
+            return out
+        t = time.perf_counter()
+        completion = await self.llm.complete(
+            SYSTEM_PROMPT, user_message(question, hits), MAX_TOKENS
+        )
+        return self.finish(out, completion, (time.perf_counter() - t) * 1000)
+
+    async def stream(self, question: str) -> AsyncIterator[tuple[str, Any]]:
+        """Events for the API: ("sources", Answer) once retrieval is done, ("delta", str)
+        per text fragment, then ("done", Answer). The final Answer is authoritative: a
+        streamed reply that fails the citation check ends as a refusal."""
+        out, hits = await self.prepare(question)
+        yield "sources", out
+        if out.reason:
+            yield "done", out
+            return
+        t = time.perf_counter()
+        user = user_message(question, hits)
+        stream = getattr(self.llm, "stream", None)
+        if stream is None:  # a ChatModel without streaming: one delta
+            completion = await self.llm.complete(SYSTEM_PROMPT, user, MAX_TOKENS)
+            yield "delta", completion.text
+        else:
+            completion = Completion("")
+            async for piece in stream(SYSTEM_PROMPT, user, MAX_TOKENS):
+                if isinstance(piece, Completion):
+                    completion = piece
+                else:
+                    yield "delta", piece
+        yield "done", self.finish(out, completion, (time.perf_counter() - t) * 1000)
 
 
 async def build_pipeline(
@@ -149,15 +181,20 @@ async def build_pipeline(
     from rag_app.retrieval.hybrid import HybridRetriever
     from rag_app.retrieval.rerank import RerankingRetriever, get_reranker
 
-    search: Any = HybridRetriever(pool, get_embedder()).search
+    embedder = get_embedder()
+    search: Any = HybridRetriever(pool, embedder).search
     reranker = get_reranker(rerank_spec)
     if reranker:
         search = RerankingRetriever(search, reranker).search
-    return RagPipeline(
+    pipe = RagPipeline(
         search,
         get_chat_model(llm_spec),
         min_score=_min_score_from_env() if reranker else None,
     )
+    pipe.profile = " | ".join(
+        [embedder.model, reranker.model if reranker else "no-rerank", pipe.llm.model]
+    )
+    return pipe
 
 
 async def calibrate(pipe: RagPipeline, dataset: str) -> None:

@@ -1,0 +1,257 @@
+"""API tests with a fake retriever, a fake streaming model and an in-memory store."""
+
+import json
+import os
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rag_app.api.main import create_app
+from rag_app.api.store import cache_key, estimate_cost
+from rag_app.generation.chain import RagPipeline
+from rag_app.generation.prompts import NOT_FOUND
+from rag_app.providers.llm import Completion
+from rag_app.retrieval.rerank import RerankedHit
+from rag_app.retrieval.vector import Hit
+
+PASSAGE = "MSFT · FY2025 · Item 1\n\nwe employed approximately 228,000 people on a full-time basis"
+REPLY = ["Microsoft employed ", "approximately 228,000 people ", "[1]."]
+
+
+class FakeLLM:
+    model = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
+
+    def __init__(self, parts=REPLY, fail=False):
+        self.parts, self.fail, self.calls = parts, fail, 0
+
+    async def complete(self, system, user, max_tokens=1024):
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("bedrock down")
+        return Completion("".join(self.parts), 1000, 50, "end_turn")
+
+    async def stream(self, system, user, max_tokens=1024):
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("bedrock down")
+        for p in self.parts:
+            yield p
+        yield Completion("".join(self.parts).strip(), 1000, 50, "end_turn")
+
+
+async def search(question, k, filters):
+    if filters and filters.fiscal_years == (2027,):
+        return []
+    return [
+        RerankedHit(Hit(11, "MSFT", 2025, "1", "Human capital", PASSAGE, 0.0), 0.95, 1)
+    ]
+
+
+class MemoryStore:
+    def __init__(self):
+        self.cache_rows, self.logs, self.feedbacks = {}, {}, {}
+
+    async def ping(self):
+        pass
+
+    async def cached(self, key, profile):
+        return self.cache_rows.get((key, profile))
+
+    async def cache(self, key, profile, answer):
+        self.cache_rows[(key, profile)] = json.loads(json.dumps(answer, default=list))
+
+    async def log(self, request_id, profile, answer, cost):
+        self.logs[request_id] = {"answer": answer, "cost": cost, "profile": profile}
+
+    async def feedback(self, request_id, rating, note):
+        if request_id not in self.logs:
+            return False
+        self.feedbacks[request_id] = (rating, note)
+        return True
+
+
+@pytest.fixture
+def env():
+    llm, store = FakeLLM(), MemoryStore()
+    pipe = RagPipeline(search, llm)
+    pipe.profile = "amazon.titan-embed-text-v2:0 | cohere.rerank-v3-5:0 | " + llm.model
+    with TestClient(create_app(pipe, store)) as client:
+        yield client, llm, store
+
+
+def events(resp):
+    out = []
+    for block in resp.text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+Q = "How many people did Microsoft employ in fiscal 2025?"
+
+
+def test_healthz(env):
+    client, _, _ = env
+    r = client.get("/healthz")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+
+def test_ask_answers_logs_and_caches(env):
+    client, llm, store = env
+    r = client.post("/ask", json={"question": Q})
+    body = r.json()
+    assert r.status_code == 200 and body["cached"] is False
+    assert body["text"] == "Microsoft employed approximately 228,000 people [1]."
+    assert body["cited"] == [1] and body["passages"][0]["chunk_id"] == 11
+    assert "contexts" not in body
+    rid = uuid.UUID(body["request_id"])
+    assert r.headers["X-Request-ID"] == str(rid)
+    assert store.logs[rid]["cost"] == pytest.approx((1000 * 1 + 50 * 5) / 1e6 + 0.002)
+
+    again = client.post(
+        "/ask",
+        json={"question": "  how many people did microsoft employ in FISCAL 2025 "},
+    ).json()
+    assert again["cached"] is True and again["text"] == body["text"]
+    assert llm.calls == 1 and len(store.logs) == 2
+    assert store.logs[uuid.UUID(again["request_id"])]["cost"] == 0.0
+
+
+def test_stream_event_order_and_content(env):
+    client, _, store = env
+    r = client.post("/ask/stream", json={"question": Q})
+    assert r.headers["content-type"].startswith("text/event-stream")
+    ev = events(r)
+    assert [e for e, _ in ev] == ["meta", "sources", "delta", "delta", "delta", "done"]
+    assert ev[0][1]["cached"] is False
+    assert ev[1][1]["passages"][0]["ticker"] == "MSFT"
+    assert "".join(d["text"] for e, d in ev if e == "delta") == "".join(REPLY)
+    done = ev[-1][1]
+    assert done["refused"] is False and done["cited"] == [1] and "contexts" not in done
+    assert uuid.UUID(ev[0][1]["request_id"]) in store.logs
+
+    cached = events(client.post("/ask/stream", json={"question": Q}))
+    assert [e for e, _ in cached] == ["meta", "sources", "delta", "done"] and cached[0][
+        1
+    ]["cached"] is True
+
+
+def test_stream_gate_refusal_skips_model(env):
+    client, llm, store = env
+    ev = events(
+        client.post(
+            "/ask/stream",
+            json={"question": "What dividend will Microsoft pay in fiscal year 2027?"},
+        )
+    )
+    assert [e for e, _ in ev] == ["meta", "sources", "done"]
+    assert ev[-1][1]["text"] == NOT_FOUND and ev[-1][1]["reason"] == "no_passages"
+    assert llm.calls == 0 and store.cache_rows == {}  # gate refusals are not cached
+
+
+def test_uncited_stream_ends_as_refusal(env):
+    client, llm, _ = env
+    llm.parts = ["Microsoft is big."]
+    ev = events(client.post("/ask/stream", json={"question": Q}))
+    assert ev[-2] == ("delta", {"text": "Microsoft is big."})
+    assert ev[-1][1]["text"] == NOT_FOUND and ev[-1][1]["reason"] == "uncited"
+
+
+def test_upstream_failure(env):
+    client, llm, store = env
+    llm.fail = True
+    r = client.post("/ask", json={"question": Q})
+    assert r.status_code == 502 and "RuntimeError" in r.json()["detail"]
+    ev = events(client.post("/ask/stream", json={"question": Q}))
+    assert [e for e, _ in ev] == ["meta", "sources", "error"]
+    assert store.logs == {}
+
+
+def test_feedback(env):
+    client, _, store = env
+    rid = client.post("/ask", json={"question": Q}).json()["request_id"]
+    assert (
+        client.post(
+            "/feedback", json={"request_id": rid, "rating": -1, "note": "wrong year"}
+        ).status_code
+        == 204
+    )
+    assert store.feedbacks[uuid.UUID(rid)] == (-1, "wrong year")
+    assert (
+        client.post(
+            "/feedback", json={"request_id": str(uuid.uuid4()), "rating": 1}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.post("/feedback", json={"request_id": rid, "rating": 5}).status_code
+        == 422
+    )
+
+
+def test_question_validation(env):
+    client, _, _ = env
+    assert client.post("/ask", json={"question": "hi"}).status_code == 422
+    assert client.post("/ask", json={"question": "x" * 1001}).status_code == 422
+
+
+def test_cache_key_and_cost():
+    f = {"tickers": ("MSFT",), "fiscal_years": None}
+    assert cache_key("Azure growth?", f) == cache_key("  azure   GROWTH ", f)
+    assert cache_key("Azure growth?", f) != cache_key(
+        "Azure growth?", {"tickers": ("AMZN",), "fiscal_years": None}
+    )
+    assert (
+        estimate_cost("bge-m3 | no-rerank | qwen2.5:7b", {"input_tokens": 9}, 1) is None
+    )
+
+
+# --- Postgres store (needs TEST_DATABASE_URL, migrated; clears query_log and answer_cache) ---
+
+URL = os.environ.get("TEST_DATABASE_URL")
+
+
+@pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
+def test_store_round_trip():
+    import asyncio
+
+    from psycopg_pool import AsyncConnectionPool
+
+    from rag_app.api.store import Store
+
+    answer = {
+        "question": Q,
+        "text": "About 228,000 [1].",
+        "refused": False,
+        "reason": None,
+        "passages": [{"n": 1, "chunk_id": 11, "score": 0.95}],
+        "cited": [1],
+        "filters": {"tickers": ["MSFT"], "fiscal_years": [2025]},
+        "timings_ms": {"retrieve": 400, "generate": 900},
+        "usage": {"input_tokens": 1000, "output_tokens": 50},
+    }
+
+    async def run():
+        async with AsyncConnectionPool(URL, min_size=1, max_size=2) as pool:
+            async with pool.connection() as conn:
+                await conn.execute("TRUNCATE query_log, answer_cache")
+            store = Store(pool)
+            await store.ping()
+            rid = uuid.uuid4()
+            await store.log(rid, "p", answer, 0.00125)
+            await store.cache("k" * 64, "p", answer)
+            await store.cache("k" * 64, "p", {**answer, "text": "second write ignored"})
+            assert await store.cached("k" * 64, "p") == answer
+            assert await store.cached("k" * 64, "other-profile") is None
+            assert await store.feedback(rid, 1, "good") is True
+            assert await store.feedback(uuid.uuid4(), 1, None) is False
+            async with pool.connection() as conn:
+                cur = await conn.execute(
+                    "SELECT chunk_ids, stage_ms, tokens_in, cost_usd, refused, feedback FROM query_log"
+                )
+                return await cur.fetchone()
+
+    chunk_ids, stage_ms, tokens_in, cost, refused, fb = asyncio.run(run())
+    assert chunk_ids == [11] and stage_ms == answer["timings_ms"] and tokens_in == 1000
+    assert float(cost) == 0.00125 and refused is False and fb == 1

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -33,6 +34,10 @@ class Completion:
 
 
 class ChatModel(Protocol):
+    """`complete` returns the whole reply. Models that can also stream implement
+    `stream`: text fragments as they arrive, then one Completion with the full text
+    and token counts."""
+
     model: str
 
     async def complete(
@@ -82,6 +87,64 @@ class BedrockChat:
         async with self._slots:
             return await asyncio.to_thread(self._call, system, user, max_tokens)
 
+    def _stream_into(self, system: str, user: str, max_tokens: int, put: Any) -> None:
+        """Runs in a worker thread: boto3's event stream is blocking."""
+        try:
+            resp = self.client.converse_stream(
+                modelId=self.model,
+                system=[{"text": system}],
+                messages=[{"role": "user", "content": [{"text": user}]}],
+                inferenceConfig={"maxTokens": max_tokens, "temperature": 0},
+            )
+            usage: dict[str, Any] = {}
+            stop = None
+            for event in resp["stream"]:
+                if "contentBlockDelta" in event:
+                    text = event["contentBlockDelta"]["delta"].get("text")
+                    if text:
+                        put(text)
+                elif "messageStop" in event:
+                    stop = event["messageStop"].get("stopReason")
+                elif "metadata" in event:
+                    usage = event["metadata"].get("usage", {})
+            put(
+                Completion(
+                    "", usage.get("inputTokens"), usage.get("outputTokens"), stop
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - re-raised in the event loop
+            put(exc)
+
+    async def stream(
+        self, system: str, user: str, max_tokens: int = 1024
+    ) -> AsyncIterator[str | Completion]:
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+
+        def put(item: Any) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+
+        async with self._slots:
+            worker = asyncio.create_task(
+                asyncio.to_thread(self._stream_into, system, user, max_tokens, put)
+            )
+            parts: list[str] = []
+            while True:
+                item = await queue.get()
+                if isinstance(item, Exception):
+                    raise item
+                if isinstance(item, Completion):
+                    yield Completion(
+                        "".join(parts).strip(),
+                        item.input_tokens,
+                        item.output_tokens,
+                        item.stop_reason,
+                    )
+                    break
+                parts.append(item)
+                yield item
+            await worker
+
 
 class OpenAICompatibleChat:
     """Chat Completions API: OpenAI, Ollama, or any compatible server."""
@@ -118,6 +181,37 @@ class OpenAICompatibleChat:
             getattr(usage, "prompt_tokens", None),
             getattr(usage, "completion_tokens", None),
             choice.finish_reason,
+        )
+
+    async def stream(
+        self, system: str, user: str, max_tokens: int = 1024
+    ) -> AsyncIterator[str | Completion]:
+        resp = await self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            max_tokens=max_tokens,
+            temperature=0,
+            stream=True,
+            stream_options={"include_usage": True},
+        )
+        parts: list[str] = []
+        finish, usage = None, None
+        async for chunk in resp:
+            if chunk.choices:
+                text = chunk.choices[0].delta.content
+                finish = chunk.choices[0].finish_reason or finish
+                if text:
+                    parts.append(text)
+                    yield text
+            usage = getattr(chunk, "usage", None) or usage
+        yield Completion(
+            "".join(parts).strip(),
+            getattr(usage, "prompt_tokens", None),
+            getattr(usage, "completion_tokens", None),
+            finish,
         )
 
 
