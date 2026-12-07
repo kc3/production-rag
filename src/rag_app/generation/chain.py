@@ -23,12 +23,16 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
+
 from rag_app.generation.citations import Validation, strip_invalid, validate
 from rag_app.generation.prompts import NOT_FOUND, SYSTEM_PROMPT, user_message
 from rag_app.providers.llm import ChatModel, Completion
-from rag_app.retrieval.filters import extract_filters
+from rag_app.retrieval.filters import extract_filters, split_entities
 from rag_app.retrieval.hybrid import search_per_entity
 from rag_app.retrieval.vector import Filters, Hit
+from rag_app.telemetry import clean_attrs, set_attrs, span, tracer
 
 TOP_K = 6  # passages the LLM sees
 MAX_TOKENS = 800
@@ -95,28 +99,67 @@ class RagPipeline:
     async def prepare(self, question: str) -> tuple[Answer, list[Hit]]:
         """Retrieve and run the abstain gate. A set `reason` means refused before the LLM."""
         t0 = time.perf_counter()
-        filters, results = await self.retrieve(question)
-        hits: list[Hit] = [getattr(r, "hit", r) for r in results]
-        scores = [r.score if hasattr(r, "first_rank") else None for r in results]
-        out = Answer(
-            question,
-            NOT_FOUND,
-            True,
-            None,
-            [
-                Source(n, h.chunk_id, h.ticker, h.fiscal_year, h.item, h.heading, s)
-                for n, (h, s) in enumerate(zip(hits, scores, strict=True), 1)
-            ],
-            filters={"tickers": filters.tickers, "fiscal_years": filters.fiscal_years},
-            contexts=[h.text for h in hits],
-        )
+        with span("rag.retrieve") as s:
+            filters, results = await self.retrieve(question)
+            hits: list[Hit] = [getattr(r, "hit", r) for r in results]
+            scores = [r.score if hasattr(r, "first_rank") else None for r in results]
+            out = Answer(
+                question,
+                NOT_FOUND,
+                True,
+                None,
+                [
+                    Source(
+                        n, h.chunk_id, h.ticker, h.fiscal_year, h.item, h.heading, sc
+                    )
+                    for n, (h, sc) in enumerate(zip(hits, scores, strict=True), 1)
+                ],
+                filters={
+                    "tickers": filters.tickers,
+                    "fiscal_years": filters.fiscal_years,
+                },
+                contexts=[h.text for h in hits],
+            )
+            top = max((sc for sc in scores if sc is not None), default=None)
+            if not hits:
+                out.reason = "no_passages"
+            elif (
+                self.min_score is not None and top is not None and top < self.min_score
+            ):
+                out.reason = "low_score"
+            set_attrs(
+                s,
+                **{
+                    "rag.filter.tickers": filters.tickers,
+                    "rag.filter.fiscal_years": filters.fiscal_years,
+                    "rag.entities": max(1, len(split_entities(filters))),
+                    "rag.passages": len(hits),
+                    "rag.top_score": top,
+                    "rag.gate": out.reason or "pass",
+                },
+            )
         out.timings_ms["retrieve"] = round((time.perf_counter() - t0) * 1000)
-        top = max((s for s in scores if s is not None), default=None)
-        if not hits:
-            out.reason = "no_passages"
-        elif self.min_score is not None and top is not None and top < self.min_score:
-            out.reason = "low_score"
         return out, hits
+
+    def _gen_attrs(self) -> dict[str, Any]:
+        """OpenTelemetry GenAI semantic conventions."""
+        return {
+            "gen_ai.operation.name": "chat",
+            "gen_ai.provider.name": getattr(self.llm, "provider", None),
+            "gen_ai.request.model": self.llm.model,
+            "gen_ai.request.max_tokens": MAX_TOKENS,
+            "gen_ai.request.temperature": 0,
+        }
+
+    @staticmethod
+    def _usage_attrs(completion: Completion) -> dict[str, Any]:
+        return {
+            "gen_ai.usage.input_tokens": completion.input_tokens,
+            "gen_ai.usage.output_tokens": completion.output_tokens,
+            "gen_ai.response.finish_reasons": [completion.stop_reason]
+            if completion.stop_reason
+            else None,
+        }
 
     def finish(self, out: Answer, completion: Completion, generate_ms: float) -> Answer:
         """Turn the model's reply into the final answer: refusal, citation check, cleanup."""
@@ -128,48 +171,83 @@ class RagPipeline:
         text = completion.text.strip()
         if text.startswith(NOT_FOUND):
             out.reason = "model"
-            return out
-        out.validation = validate(text, out.contexts)
-        if not out.validation.grounded:
-            out.reason = "uncited"
-            return out
-        out.text = strip_invalid(text, len(out.contexts))
-        out.refused, out.cited = False, out.validation.cited
+        else:
+            out.validation = validate(text, out.contexts)
+            if not out.validation.grounded:
+                out.reason = "uncited"
+            else:
+                out.text = strip_invalid(text, len(out.contexts))
+                out.refused, out.cited = False, out.validation.cited
         return out
 
+    @staticmethod
+    def outcome_attrs(out: Answer) -> dict[str, Any]:
+        v = out.validation
+        return {
+            "rag.refused": out.refused,
+            "rag.refusal_reason": out.reason,
+            "rag.cited": len(out.cited),
+            "rag.citations_valid": None if v is None else not (v.invalid or v.uncited),
+            "rag.unverified_numbers": None if v is None else len(v.unverified_numbers),
+        }
+
     async def answer(self, question: str) -> Answer:
-        out, hits = await self.prepare(question)
-        if out.reason:
+        with span("rag.answer") as root:
+            out, hits = await self.prepare(question)
+            if not out.reason:
+                t = time.perf_counter()
+                with span("gen_ai.chat", **self._gen_attrs()) as s:
+                    completion = await self.llm.complete(
+                        SYSTEM_PROMPT, user_message(question, hits), MAX_TOKENS
+                    )
+                    set_attrs(s, **self._usage_attrs(completion))
+                self.finish(out, completion, (time.perf_counter() - t) * 1000)
+            set_attrs(root, **self.outcome_attrs(out))
             return out
-        t = time.perf_counter()
-        completion = await self.llm.complete(
-            SYSTEM_PROMPT, user_message(question, hits), MAX_TOKENS
-        )
-        return self.finish(out, completion, (time.perf_counter() - t) * 1000)
 
     async def stream(self, question: str) -> AsyncIterator[tuple[str, Any]]:
         """Events for the API: ("sources", Answer) once retrieval is done, ("delta", str)
         per text fragment, then ("done", Answer). The final Answer is authoritative: a
-        streamed reply that fails the citation check ends as a refusal."""
+        streamed reply that fails the citation check ends as a refusal.
+
+        No span is kept current across a yield (the consumer may stop iterating at any
+        point); the generation span is started and ended explicitly."""
         out, hits = await self.prepare(question)
         yield "sources", out
-        if out.reason:
-            yield "done", out
-            return
-        t = time.perf_counter()
-        user = user_message(question, hits)
-        stream = getattr(self.llm, "stream", None)
-        if stream is None:  # a ChatModel without streaming: one delta
-            completion = await self.llm.complete(SYSTEM_PROMPT, user, MAX_TOKENS)
-            yield "delta", completion.text
-        else:
-            completion = Completion("")
-            async for piece in stream(SYSTEM_PROMPT, user, MAX_TOKENS):
-                if isinstance(piece, Completion):
-                    completion = piece
+        if not out.reason:
+            t = time.perf_counter()
+            user = user_message(question, hits)
+            gen = tracer.start_span(
+                "gen_ai.chat", attributes=clean_attrs(self._gen_attrs())
+            )
+            try:
+                stream = getattr(self.llm, "stream", None)
+                if stream is None:  # a ChatModel without streaming: one delta
+                    completion = await self.llm.complete(
+                        SYSTEM_PROMPT, user, MAX_TOKENS
+                    )
+                    yield "delta", completion.text
                 else:
-                    yield "delta", piece
-        yield "done", self.finish(out, completion, (time.perf_counter() - t) * 1000)
+                    completion = Completion("")
+                    async for piece in stream(SYSTEM_PROMPT, user, MAX_TOKENS):
+                        if isinstance(piece, Completion):
+                            completion = piece
+                        else:
+                            if "first_token" not in out.timings_ms:
+                                ttft = round((time.perf_counter() - t) * 1000)
+                                out.timings_ms["first_token"] = ttft
+                                gen.set_attribute("rag.time_to_first_token_ms", ttft)
+                            yield "delta", piece
+                set_attrs(gen, **self._usage_attrs(completion))
+            except BaseException as exc:
+                gen.record_exception(exc)
+                gen.set_status(Status(StatusCode.ERROR))
+                raise
+            finally:
+                gen.end()
+            self.finish(out, completion, (time.perf_counter() - t) * 1000)
+        set_attrs(trace.get_current_span(), **self.outcome_attrs(out))
+        yield "done", out
 
 
 async def build_pipeline(

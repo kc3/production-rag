@@ -4,6 +4,36 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-07 · Telemetry: OpenTelemetry spans per stage, exporter off by default
+
+**Chosen:** `rag_app.telemetry` creates one trace per request with a span per
+stage (cache lookup, retrieval per entity with dense/keyword/embed children,
+rerank, generation, query-log write). Generation spans follow the OpenTelemetry
+GenAI conventions (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, ...) and
+record time to first token when streaming. The SDK is always installed, so every
+log line carries a trace ID, but the exporter is `none` until Project 3 sets
+`RAG_OTEL_EXPORTER=otlp` and points it at Langfuse or an ADOT collector: a
+config change, no code change.
+
+Same task, filling gaps in the API task: routes moved under `/v1`; `/healthz`
+(liveness, no dependencies) split from `/readyz` (database check, for the ALB
+and the deploy smoke test); `X-API-Key` auth from `RAG_API_KEYS`; a per-key
+rate limit; request IDs from a middleware, kept from a valid incoming
+`X-Request-ID` and used for the trace, the `query_log` row and every log line;
+JSON logs with `LOG_FORMAT=json`.
+
+**Instead of:**
+- *`opentelemetry-instrumentation-fastapi`.* A beta package (0.x, versioned in
+  lockstep with the SDK) for one server span. A 60-line ASGI middleware gives
+  the same span plus the request ID, and times streamed responses to their last
+  byte. Recent FastAPI versions also emit their own spans; both appear in the trace.
+- *Logging timings only (`query_log`).* The table has the numbers per request
+  but not their nesting: which of four per-entity searches was slow, or whether
+  the embed call or the SQL was. Traces answer that; the table stays for SQL
+  analysis and cost.
+- *Rate limiting at the ALB or with Redis.* One Fargate task in Phase 1, so an
+  in-process counter is exact. Revisit when the service runs more than one task.
+
 ## 2026-12-07 · Abstain by retrieval result and by the model, not by reranker score
 
 **Chosen:** the pipeline refuses ("Not found in the filings.") in four places:
@@ -76,6 +106,11 @@ latency per question on a MacBook against us-east-1):
   work and the Project 2 local-model comparison.
 - *Cohere's own API.* Same model, but needs a key in Secrets Manager and traffic
   leaving AWS. Kept as `cohere:` for running outside AWS.
+
+**Packaging (added after the first Docker build):** `sentence-transformers` is an
+optional extra (`local`), not a core dependency. On Linux, pip resolves it to
+PyTorch with CUDA, several GB of NVIDIA libraries that filled Docker Desktop's
+disk. The API image never runs the local reranker, so it no longer installs it.
 
 **Watch:** p95 of 2.1 s comes from multi-entity questions (one rerank call per
 entity) and cold calls. Week 4's ablation adds a depth-10 row; if recall holds,

@@ -29,6 +29,7 @@ from rag_app.ingest.chunking import CHUNKER
 from rag_app.retrieval.filters import extract_filters, split_entities
 from rag_app.retrieval.keyword import keyword_search
 from rag_app.retrieval.vector import DEFAULT_K, Filters, Hit, dense_search
+from rag_app.telemetry import set_attrs, span
 
 RRF_K = 60
 DEPTH = 20  # candidates taken from each search before fusion
@@ -134,27 +135,42 @@ class HybridRetriever:
         self.depth, self.rrf_k = depth, rrf_k
 
     async def _dense(self, question: str, filters: Filters | None) -> list[Hit]:
-        query = await self.embedder.embed_query(
-            question
-        )  # overlaps with the keyword query
-        async with self.pool.connection() as conn:
-            return await dense_search(
-                conn, query, self.embedder.model, self.chunker, self.depth, filters
-            )
+        with span(
+            "retrieve.dense", **{"rag.embedding_model": self.embedder.model}
+        ) as s:
+            with span("embed.query", **{"gen_ai.request.model": self.embedder.model}):
+                query = await self.embedder.embed_query(question)
+            async with self.pool.connection() as conn:
+                hits = await dense_search(
+                    conn, query, self.embedder.model, self.chunker, self.depth, filters
+                )
+            set_attrs(s, **{"rag.hits": len(hits)})
+            return hits
 
     async def _keyword(self, question: str, filters: Filters | None) -> list[Hit]:
-        async with self.pool.connection() as conn:
-            return await keyword_search(
-                conn, question, self.chunker, self.depth, filters
-            )
+        with span("retrieve.keyword") as s:
+            async with self.pool.connection() as conn:
+                hits = await keyword_search(
+                    conn, question, self.chunker, self.depth, filters
+                )
+            set_attrs(s, **{"rag.hits": len(hits)})
+            return hits
 
     async def search(
         self, question: str, k: int = DEFAULT_K, filters: Filters | None = None
     ) -> list[FusedHit]:
-        dense, keyword = await asyncio.gather(
-            self._dense(question, filters), self._keyword(question, filters)
-        )
-        return rrf({"dense": dense, "keyword": keyword}, self.rrf_k)[:k]
+        attrs = {
+            "rag.filter.tickers": filters.tickers if filters else None,
+            "rag.filter.fiscal_years": filters.fiscal_years if filters else None,
+            "rag.chunker": self.chunker,
+        }
+        with span("retrieve.hybrid", **attrs) as s:
+            dense, keyword = await asyncio.gather(  # dense embeds while keyword queries
+                self._dense(question, filters), self._keyword(question, filters)
+            )
+            fused = rrf({"dense": dense, "keyword": keyword}, self.rrf_k)[:k]
+            set_attrs(s, **{"rag.hits": len(fused)})
+            return fused
 
 
 async def _cli(args: argparse.Namespace) -> None:

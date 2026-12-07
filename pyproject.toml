@@ -9,18 +9,28 @@ requires-python = ">=3.12"
 dependencies = [
   "fastapi", "uvicorn[standard]", "pydantic",
   "langchain", "langchain-community", "langchain-openai",
-  "sentence-transformers", "cohere", "openai",
+  "cohere", "openai",
   "boto3", "numpy", "tiktoken", "beautifulsoup4", "lxml",
   "alembic>=1.16", "sqlalchemy>=2.0", "psycopg[binary,pool]>=3.2", "pgvector>=0.3",
   "pyyaml",
+  "opentelemetry-api", "opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http",
 ]
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "ruff", "ragas==0.4.4", "langchain-aws", "httpx"]
+# The local bge reranker (local:BAAI/bge-reranker-v2-m3). Pulls in PyTorch, ~1 GB on a Mac
+# and several GB with CUDA on Linux, so the API image leaves it out: production reranks
+# with Cohere on Bedrock. Install with: uv sync --extra dev --extra local
+local = ["sentence-transformers"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 # Silences pytest-asyncio's deprecation warning; the tests use asyncio.run, not async fixtures.
 asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+  # FastAPI's built-in tracing imports opentelemetry._logs, deprecated in the
+  # OTel SDK 1.46; FastAPI's to fix, not ours. Remove once FastAPI updates.
+  "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:fastapi.*",
+]
 
 [tool.alembic]
 # Migrations read DATABASE_URL from the environment (see migrations/env.py),

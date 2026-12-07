@@ -10,7 +10,8 @@ candidates that hybrid retrieval returns, and the top 6 go to the LLM.
 Pick one with a spec string, "<provider>:<model>", from RAG_RERANKER or the CLI:
 
     bedrock:cohere.rerank-v3-5:0     (default; Cohere Rerank 3.5 on Bedrock, IAM auth, no API key)
-    local:BAAI/bge-reranker-v2-m3    (cross-encoder on your machine; ~2.3 GB download on first use)
+    local:BAAI/bge-reranker-v2-m3    (cross-encoder on your machine; needs the "local" extra,
+                                     and downloads ~2.3 GB of weights on first use)
     cohere:rerank-v3.5               (Cohere's own API; needs COHERE_API_KEY)
     none                             (no reranking)
 
@@ -35,6 +36,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from rag_app.retrieval.vector import Filters, Hit
+from rag_app.telemetry import set_attrs, span
 
 DEFAULT_SPEC = "bedrock:cohere.rerank-v3-5:0"
 DEPTH = 20  # candidates reranked per search
@@ -94,7 +96,14 @@ class RerankingRetriever:
         self, question: str, k: int = 6, filters: Filters | None = None
     ) -> list[RerankedHit]:
         candidates = await self.base(question, max(self.depth, k), filters)
-        return await rerank(self.reranker, question, candidates, k)
+        attrs = {
+            "rag.rerank_model": self.reranker.model,
+            "rag.candidates": len(candidates),
+        }
+        with span("rerank", **attrs) as s:
+            out = await rerank(self.reranker, question, candidates, k)
+            set_attrs(s, **{"rag.top_score": out[0].score if out else None})
+            return out
 
 
 def _aligned(results: Sequence[tuple[int, float]], n: int) -> list[float]:
@@ -131,7 +140,12 @@ class CrossEncoderReranker:
     def _score(self, question: str, texts: list[str]) -> list[float]:
         with self._lock:
             if self._encoder is None:
-                from sentence_transformers import CrossEncoder
+                try:
+                    from sentence_transformers import CrossEncoder
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "The local reranker needs the 'local' extra: uv sync --extra dev --extra local"
+                    ) from exc
 
                 self._encoder = CrossEncoder(
                     self.model, max_length=self.max_length, device=self.device

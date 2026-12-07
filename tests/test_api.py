@@ -7,7 +7,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from rag_app.api.main import create_app
+from rag_app.api.main import RateLimiter, create_app
 from rag_app.api.store import cache_key, estimate_cost
 from rag_app.generation.chain import RagPipeline
 from rag_app.generation.prompts import NOT_FOUND
@@ -76,7 +76,7 @@ def env():
     llm, store = FakeLLM(), MemoryStore()
     pipe = RagPipeline(search, llm)
     pipe.profile = "amazon.titan-embed-text-v2:0 | cohere.rerank-v3-5:0 | " + llm.model
-    with TestClient(create_app(pipe, store)) as client:
+    with TestClient(create_app(pipe, store, api_keys=set(), rate_limit=1000)) as client:
         yield client, llm, store
 
 
@@ -91,15 +91,22 @@ def events(resp):
 Q = "How many people did Microsoft employ in fiscal 2025?"
 
 
-def test_healthz(env):
-    client, _, _ = env
-    r = client.get("/healthz")
-    assert r.status_code == 200 and r.json()["status"] == "ok"
+def test_healthz_and_readyz(env):
+    client, _, store = env
+    assert client.get("/healthz").json() == {"status": "ok"}
+    assert client.get("/readyz").json()["status"] == "ready"
+
+    async def down():
+        raise OSError("db gone")
+
+    store.ping = down
+    assert client.get("/healthz").status_code == 200  # liveness ignores dependencies
+    assert client.get("/readyz").status_code == 503
 
 
 def test_ask_answers_logs_and_caches(env):
     client, llm, store = env
-    r = client.post("/ask", json={"question": Q})
+    r = client.post("/v1/ask", json={"question": Q})
     body = r.json()
     assert r.status_code == 200 and body["cached"] is False
     assert body["text"] == "Microsoft employed approximately 228,000 people [1]."
@@ -110,7 +117,7 @@ def test_ask_answers_logs_and_caches(env):
     assert store.logs[rid]["cost"] == pytest.approx((1000 * 1 + 50 * 5) / 1e6 + 0.002)
 
     again = client.post(
-        "/ask",
+        "/v1/ask",
         json={"question": "  how many people did microsoft employ in FISCAL 2025 "},
     ).json()
     assert again["cached"] is True and again["text"] == body["text"]
@@ -120,7 +127,7 @@ def test_ask_answers_logs_and_caches(env):
 
 def test_stream_event_order_and_content(env):
     client, _, store = env
-    r = client.post("/ask/stream", json={"question": Q})
+    r = client.post("/v1/ask/stream", json={"question": Q})
     assert r.headers["content-type"].startswith("text/event-stream")
     ev = events(r)
     assert [e for e, _ in ev] == ["meta", "sources", "delta", "delta", "delta", "done"]
@@ -131,7 +138,7 @@ def test_stream_event_order_and_content(env):
     assert done["refused"] is False and done["cited"] == [1] and "contexts" not in done
     assert uuid.UUID(ev[0][1]["request_id"]) in store.logs
 
-    cached = events(client.post("/ask/stream", json={"question": Q}))
+    cached = events(client.post("/v1/ask/stream", json={"question": Q}))
     assert [e for e, _ in cached] == ["meta", "sources", "delta", "done"] and cached[0][
         1
     ]["cached"] is True
@@ -141,7 +148,7 @@ def test_stream_gate_refusal_skips_model(env):
     client, llm, store = env
     ev = events(
         client.post(
-            "/ask/stream",
+            "/v1/ask/stream",
             json={"question": "What dividend will Microsoft pay in fiscal year 2027?"},
         )
     )
@@ -153,7 +160,7 @@ def test_stream_gate_refusal_skips_model(env):
 def test_uncited_stream_ends_as_refusal(env):
     client, llm, _ = env
     llm.parts = ["Microsoft is big."]
-    ev = events(client.post("/ask/stream", json={"question": Q}))
+    ev = events(client.post("/v1/ask/stream", json={"question": Q}))
     assert ev[-2] == ("delta", {"text": "Microsoft is big."})
     assert ev[-1][1]["text"] == NOT_FOUND and ev[-1][1]["reason"] == "uncited"
 
@@ -161,39 +168,91 @@ def test_uncited_stream_ends_as_refusal(env):
 def test_upstream_failure(env):
     client, llm, store = env
     llm.fail = True
-    r = client.post("/ask", json={"question": Q})
+    r = client.post("/v1/ask", json={"question": Q})
     assert r.status_code == 502 and "RuntimeError" in r.json()["detail"]
-    ev = events(client.post("/ask/stream", json={"question": Q}))
+    ev = events(client.post("/v1/ask/stream", json={"question": Q}))
     assert [e for e, _ in ev] == ["meta", "sources", "error"]
     assert store.logs == {}
 
 
 def test_feedback(env):
     client, _, store = env
-    rid = client.post("/ask", json={"question": Q}).json()["request_id"]
+    rid = client.post("/v1/ask", json={"question": Q}).json()["request_id"]
     assert (
         client.post(
-            "/feedback", json={"request_id": rid, "rating": -1, "note": "wrong year"}
+            "/v1/feedback", json={"request_id": rid, "rating": -1, "note": "wrong year"}
         ).status_code
         == 204
     )
     assert store.feedbacks[uuid.UUID(rid)] == (-1, "wrong year")
     assert (
         client.post(
-            "/feedback", json={"request_id": str(uuid.uuid4()), "rating": 1}
+            "/v1/feedback", json={"request_id": str(uuid.uuid4()), "rating": 1}
         ).status_code
         == 404
     )
     assert (
-        client.post("/feedback", json={"request_id": rid, "rating": 5}).status_code
+        client.post("/v1/feedback", json={"request_id": rid, "rating": 5}).status_code
         == 422
     )
 
 
 def test_question_validation(env):
     client, _, _ = env
-    assert client.post("/ask", json={"question": "hi"}).status_code == 422
-    assert client.post("/ask", json={"question": "x" * 1001}).status_code == 422
+    assert client.post("/v1/ask", json={"question": "hi"}).status_code == 422
+    assert client.post("/v1/ask", json={"question": "x" * 1001}).status_code == 422
+
+
+def test_request_id_is_kept_or_created(env):
+    client, _, store = env
+    rid = str(uuid.uuid4())
+    r = client.post("/v1/ask", json={"question": Q}, headers={"X-Request-ID": rid})
+    assert r.headers["X-Request-ID"] == rid == r.json()["request_id"]
+    assert uuid.UUID(rid) in store.logs
+    r = client.post(
+        "/v1/ask", json={"question": Q}, headers={"X-Request-ID": "not-a-uuid"}
+    )
+    assert r.headers["X-Request-ID"] != "not-a-uuid" and uuid.UUID(
+        r.headers["X-Request-ID"]
+    )
+    assert client.get("/healthz").headers["X-Request-ID"]
+
+
+def test_api_key_and_rate_limit():
+    pipe = RagPipeline(search, FakeLLM())
+    app = create_app(pipe, MemoryStore(), api_keys={"k1", "k2"}, rate_limit=2)
+    with TestClient(app) as client:
+        assert client.post("/v1/ask", json={"question": Q}).status_code == 401
+        assert (
+            client.post(
+                "/v1/ask", json={"question": Q}, headers={"X-API-Key": "nope"}
+            ).status_code
+            == 401
+        )
+        ok = {"X-API-Key": "k2"}
+        assert (
+            client.post("/v1/ask", json={"question": Q}, headers=ok).status_code == 200
+        )
+        assert (
+            client.post("/v1/ask/stream", json={"question": Q}, headers=ok).status_code
+            == 200
+        )
+        r = client.post("/v1/ask", json={"question": Q}, headers=ok)
+        assert r.status_code == 429 and 0 < int(r.headers["Retry-After"]) <= 60
+        assert (
+            client.post(
+                "/v1/ask", json={"question": Q}, headers={"X-API-Key": "k1"}
+            ).status_code
+            == 200
+        )
+        assert client.get("/readyz").status_code == 200  # health checks need no key
+
+
+def test_rate_limiter_window_resets():
+    rl = RateLimiter(1)
+    assert rl.check("k", now=120.0) is None
+    assert rl.check("k", now=150.0) == 30
+    assert rl.check("k", now=180.0) is None
 
 
 def test_cache_key_and_cost():

@@ -48,6 +48,8 @@ class ChatModel(Protocol):
 class BedrockChat:
     """Bedrock's Converse API: one request shape for every model family on Bedrock."""
 
+    provider = "aws.bedrock"  # OTel gen_ai.provider.name
+
     def __init__(
         self,
         model: str = DEFAULT_BEDROCK_MODEL,
@@ -155,12 +157,13 @@ class OpenAICompatibleChat:
         base_url: str | None = None,
         api_key: str | None = None,
         client: Any = None,
+        provider: str = "openai",
     ) -> None:
         if client is None:
             from openai import AsyncOpenAI
 
             client = AsyncOpenAI(base_url=base_url, api_key=api_key)
-        self.model, self.client = model, client
+        self.model, self.client, self.provider = model, client, provider
 
     async def complete(
         self, system: str, user: str, max_tokens: int = 1024
@@ -227,7 +230,9 @@ def get_chat_model(spec: str | None = None) -> ChatModel:
     if provider == "bedrock":
         return BedrockChat(model)
     if provider == "ollama":
-        return OpenAICompatibleChat(model, base_url=OLLAMA_URL, api_key="ollama")
+        return OpenAICompatibleChat(
+            model, base_url=OLLAMA_URL, api_key="ollama", provider="ollama"
+        )
     if provider == "openai":
         key = os.environ.get("OPENAI_API_KEY")
         if not key:
