@@ -1,8 +1,9 @@
 name: deploy
 
 # Manual only. Start a deploy from the Actions tab or with `gh workflow run deploy`
-# after checking that CI is green on main. This is the approval step; the free
-# GitHub plan doesn't support required reviewers on private repos.
+# after checking that CI is green on main. This is the approval step. The repo is
+# public, so the `prod` environment can also require a reviewer (Settings >
+# Environments > prod) for a second approval.
 on:
   workflow_dispatch:
 
