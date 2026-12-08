@@ -204,7 +204,9 @@ def retrieve_db(
                     else:
                         search = VectorRetriever(conn, embedder, args.chunker).search
                     if reranker:
-                        search = RerankingRetriever(search, reranker, args.depth).search
+                        search = RerankingRetriever(
+                            search, reranker, args.depth, args.batch_rerank
+                        ).search
                     started = time.perf_counter()
                     if args.per_entity:
                         hits = await search_per_entity(search, q, args.depth, filters)
@@ -215,6 +217,7 @@ def retrieve_db(
                 out.append([Retrieved(h.ticker, h.fiscal_year, h.text) for h in hits])
             if reranker:
                 args.rerank_calls_ms = reranker.calls_ms
+                args.rerank_retries = getattr(reranker.inner, "retries", None)
             return out
         finally:
             await pool.close()
@@ -260,6 +263,7 @@ def record(metrics: dict[str, Any], args: argparse.Namespace) -> None:
         "per_entity": args.per_entity,
         "rerank": args.rerank,
         "depth": args.depth,
+        "batch_rerank": args.batch_rerank,
         **getattr(args, "extra_config", {}),
     }
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
@@ -330,6 +334,12 @@ def build_parser() -> argparse.ArgumentParser:
         help='Rerank each search\'s candidates, e.g. "bedrock:cohere.rerank-v3-5:0" or "local:BAAI/bge-reranker-v2-m3"',
     )
     ap.add_argument("--depth", type=int, default=DEPTH)
+    ap.add_argument(
+        "--no-batch-rerank",
+        dest="batch_rerank",
+        action="store_false",
+        help="One rerank call per entity instead of one per question",
+    )
     ap.add_argument("--record", action="store_true", help="Store the run in eval_runs")
     return ap
 
@@ -365,6 +375,9 @@ def evaluate(args: argparse.Namespace, quiet: bool = False) -> dict[str, Any]:
     calls = getattr(args, "rerank_calls_ms", [])
     if calls:
         metrics["rerank_call_ms"] = {**_p50_p95(calls), "calls": len(calls)}
+        retries = getattr(args, "rerank_retries", None)
+        if retries is not None:
+            metrics["rerank_call_ms"]["retries"] = retries
     result = {
         "retriever": args.retriever,
         "embedder": args.embedder,

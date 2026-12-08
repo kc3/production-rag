@@ -20,6 +20,13 @@ company or year is reranked within its own candidates and still gets its slots:
 
     reranked = RerankingRetriever(hybrid.search, get_reranker())
     hits = await search_per_entity(reranked.search, question, 6, filters)
+
+`search_per_entity` hands the entities to `RerankingRetriever.search_entities`, which
+fetches every entity's candidates concurrently and scores them all in ONE reranker
+call, then picks each entity's top chunks from its own candidates before the
+interleave. Scores and selection are the same as one call per entity; the call
+count drops to one per question, which avoids bursts of concurrent requests that
+Bedrock throttles.
 """
 
 from __future__ import annotations
@@ -34,6 +41,8 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from opentelemetry import trace
 
 from rag_app.retrieval.vector import Filters, Hit
 from rag_app.telemetry import set_attrs, span
@@ -89,8 +98,10 @@ class RerankingRetriever:
         search: Callable[[str, int, Filters | None], Awaitable[Sequence[Any]]],
         reranker: Reranker,
         depth: int = DEPTH,
+        batch_entities: bool = True,
     ) -> None:
         self.base, self.reranker, self.depth = search, reranker, depth
+        self.batch_entities = batch_entities
 
     async def search(
         self, question: str, k: int = 6, filters: Filters | None = None
@@ -103,6 +114,50 @@ class RerankingRetriever:
         with span("rerank", **attrs) as s:
             out = await rerank(self.reranker, question, candidates, k)
             set_attrs(s, **{"rag.top_score": out[0].score if out else None})
+            return out
+
+    async def search_entities(
+        self, question: str, k: int, entities: Sequence[Filters]
+    ) -> list[RerankedHit]:
+        """Per-entity candidates, one reranker call for all of them, per-entity top k, interleaved.
+
+        Each entity keeps its own slots: a chunk is ranked only against the other
+        candidates of its entity, exactly as with one call per entity.
+        """
+        from rag_app.retrieval.hybrid import interleave  # hybrid imports vector, not us
+
+        if not self.batch_entities:
+            rankings = await asyncio.gather(
+                *(self.search(question, k, e) for e in entities)
+            )
+            return interleave(rankings, k)
+        depth = max(self.depth, k)
+        groups = await asyncio.gather(
+            *(self.base(question, depth, e) for e in entities)
+        )
+        flat = [c for g in groups for c in g]
+        attrs = {
+            "rag.rerank_model": self.reranker.model,
+            "rag.candidates": len(flat),
+            "rag.entities": len(entities),
+        }
+        with span("rerank", **attrs) as s:
+            if not flat:
+                return []
+            texts = [getattr(c, "hit", c).text for c in flat]
+            scores = await self.reranker.score(question, texts)
+            if len(scores) != len(flat):
+                raise ValueError(
+                    f"{self.reranker.model} returned {len(scores)} scores for {len(flat)} texts"
+                )
+            rankings, start = [], 0
+            for g in groups:
+                sc = scores[start : start + len(g)]
+                order = sorted(range(len(g)), key=lambda i: (-sc[i], i))
+                rankings.append([RerankedHit(g[i], sc[i], i + 1) for i in order[:k]])
+                start += len(g)
+            out = interleave(rankings, k)
+            set_attrs(s, **{"rag.top_score": max((r.score for r in out), default=None)})
             return out
 
 
@@ -174,6 +229,7 @@ class BedrockCohereReranker:
                 config=Config(retries={"max_attempts": 8, "mode": "adaptive"}),
             )
         self.model, self.client = model, client
+        self.retries = 0  # throttled/failed attempts botocore retried, across all calls
 
     def _score(self, question: str, texts: list[str]) -> list[float]:
         body = json.dumps(
@@ -190,6 +246,10 @@ class BedrockCohereReranker:
             contentType="application/json",
             accept="application/json",
         )
+        retries = resp.get("ResponseMetadata", {}).get("RetryAttempts", 0) or 0
+        self.retries += retries
+        if retries:  # to_thread copies the context, so this is the rerank span
+            trace.get_current_span().set_attribute("rag.rerank_retries", retries)
         results = json.loads(resp["body"].read())["results"]
         return _aligned(
             [(r["index"], r["relevance_score"]) for r in results], len(texts)

@@ -46,7 +46,9 @@ def _run(key, hit, lat=None):
 
 
 def test_render_orders_rows_bolds_current_and_shows_latency():
-    table = A.render([_run("5", 1.0, (564, 6063)), _run("1", 0.58), _run("1b-oracle", 0.9)])
+    table = A.render(
+        [_run("5", 1.0, (564, 6063)), _run("1", 0.58), _run("1b-oracle", 0.9)]
+    )
     rows = [line for line in table.splitlines() if line.startswith("| ")][2:]
     assert rows[0].startswith("| 1 |")
     assert rows[1].startswith("| — |")  # oracle rows are a ceiling, not a numbered step

@@ -4,6 +4,42 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-08 · One rerank call per question, not one per entity
+
+**Chosen:** for questions naming several companies or years,
+`RerankingRetriever.search_entities` fetches every entity's 20 candidates
+concurrently, scores them all in one Cohere call, and takes each entity's top
+chunks from its own candidates before the interleave. Cohere scores each
+(question, chunk) pair independently, so the scores and the selection are the
+same as one call per entity, and each entity keeps its slots. `search_per_entity`
+detects a reranking retriever, so no caller changed. `--no-batch-rerank` keeps the
+old behaviour for comparison. The Bedrock client now counts botocore retries
+(`rag.rerank_retries` on the span, `rerank_call_ms.retries` in eval runs).
+
+**Evidence** (40 answerable questions, run 4 minutes apart so one run's throttling
+does not leak into the other):
+
+| | One call per entity | **One call per question** |
+| --- | --- | --- |
+| hit@6 / MRR@20 / evidence recall@6 | 1.00 / 0.88 / 0.975 | 1.00 / 0.88 / 0.975 (identical per question) |
+| Rerank calls | 55 | **40** |
+| Retries (throttled attempts) | 35 | **12** |
+| Rerank call p50 / p95 | 401 / 6,171 ms | **320 / 2,992 ms** |
+| Retrieval p50 / p95 | 541 / 7,344 ms | **496 / 3,189 ms** |
+
+The retry counts confirm the tail was Bedrock throttling: 35 retries across 55
+calls before, 12 across 40 after. p95 more than halves.
+
+**Instead of:**
+- *Fewer candidates (depth 10).* Lost a passage and did not address the cause.
+- *Rate limiting in the client.* botocore's adaptive mode already backs off;
+  sending fewer requests is the fix that needs no tuning.
+
+**Still open:** 12 retries remain when the eval sends questions back to back,
+far faster than real traffic. Check the Bedrock quota for Cohere Rerank
+requests per minute before deciding whether production needs more; real
+latency will show in the request spans once the service is deployed.
+
 ## 2026-12-08 · Ablation runner; rerank latency tail is throttling, keep depth 20
 
 **Chosen:** `eval/ablation.py` runs every retrieval config on the golden set,
