@@ -235,3 +235,6 @@ eval/results-*.detail.jsonl
 !.env.example
 eval/retrieval*.json
 eval/retrieval*.detail.jsonl
+
+# Ablation runner outputs (the README table is generated from eval_runs)
+eval/ablation/

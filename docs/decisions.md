@@ -4,6 +4,70 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-08 · Ablation runner; rerank latency tail is throttling, keep depth 20
+
+**Chosen:** `eval/ablation.py` runs every retrieval config on the golden set,
+records each in `eval_runs` (tagged with its row key and a shared `run_group`),
+and regenerates the README table between the `ablation` markers from those rows.
+The README numbers are never typed by hand. Each config is a set of
+`retrieval_metrics.py` flags; optional rows (`5-d10`, `4-bge`, `5-h2`, `5-ctx`)
+run with `--with`. Every rerank call is now timed (`rerank_call_ms`).
+
+**Evidence** (40 answerable of 50, commit `a5e2d2b`; hit@6 / MRR@20 / evidence
+recall@6, retrieval latency p50 / p95):
+
+| # | Setup | Result | Latency (ms) |
+| --- | --- | --- | --- |
+| 1 | Naive | 0.50 / 0.29 / 0.42 | — |
+| 1b | Section-800, dense | 0.75 / 0.58 / 0.72 | 163 / 205 |
+| — | 1b + oracle filters, one search | 0.90 / 0.74 / 0.86 | 162 / 208 |
+| 2 | Keyword only | 0.62 / 0.44 / 0.57 | 5 / 18 |
+| 3 | Hybrid | 0.82 / 0.59 / 0.78 | 161 / 212 |
+| 4 | + extracted filters, per entity | 0.95 / 0.73 / 0.93 | 160 / 217 |
+| 5 | + Cohere Rerank 3.5, depth 20 | **1.00 / 0.88 / 0.97** | 505 / 6,025 |
+| — | 5 with depth 10 | 1.00 / 0.89 / 0.96 | 2,508 / 6,429 |
+
+Same ordering as on 30 questions, each row a few points lower: the new questions
+are harder (more FY2023/2024, more cross-year).
+
+**Where the latency tail comes from:** without reranking, retrieval is flat
+(p95 217 ms). With it, 55 rerank calls for 40 questions had a p50 of 593 ms and
+a p95 of 4,981 ms. The depth-10 row sent half as many documents per call, yet
+its calls were 4× slower at p50 (2,347 ms): it ran straight after row 5, so it
+was being throttled, not doing more work. The client retries with botocore's
+`adaptive` mode, which also sleeps before sending once it has seen throttling,
+so slow calls show up as latency, not errors.
+
+**Instead of:**
+- *Depth 10 as the default.* Recall fell by one passage (0.975 → 0.9625:
+  loses meta-002's and cmp-003's second passage, gains googl-002's), and its
+  latency was measured under throttling, so there is no evidence it is faster.
+  Depth stays 20.
+
+**Next:** one rerank call per question instead of one per entity (score every
+entity's candidates together, then split them back by entity before the
+interleave, so the per-entity guarantee holds). That cuts calls from 55 to 40 and
+removes the concurrent burst on multi-entity questions. Record `RetryAttempts`
+from the response metadata on the rerank span to confirm throttling, and check
+the Bedrock service quota for Cohere Rerank.
+
+## 2026-12-08 · Reranker-score abstain threshold stays unset on 50 questions
+
+**Evidence** (`--calibrate`, top Cohere score per question): answerable 0.62–0.98,
+unanswerable 0.47–0.77 (2 more refused with no passages). The lowest answerable
+scores are the three cross-company questions (0.62, 0.66, 0.69): each candidate
+matches only one of the two companies named, so their scores run low by design.
+A threshold below 0.6167 would refuse 2 of 8 unanswerable questions without an
+LLM call (amzn-004 0.47, googl-003 0.51), with a margin of 0.11 to the nearest
+answerable question.
+
+**Chosen:** no threshold. The model already refuses all 10 unanswerable
+questions, so a threshold would only save one LLM call (~0.7 s, ~$0.002) on a
+quarter of them, while any cross-company question scoring a little lower would
+be refused wrongly. A threshold for single-entity questions only (answerable
+minimum 0.76) would sit 0.01 above msft-009 (0.77): tuning to the golden set.
+Revisit with real traffic in `query_log`.
+
 ## 2026-12-07 · Golden set grown to 50 questions (40 answerable, 10 unanswerable)
 
 **Chosen:** 20 new questions aimed at the set's gaps: J&J, Chevron, JPM and
