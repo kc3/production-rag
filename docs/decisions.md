@@ -4,6 +4,60 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-07 · Golden set grown to 50 questions (40 answerable, 10 unanswerable)
+
+**Chosen:** 20 new questions aimed at the set's gaps: J&J, Chevron, JPM and
+Walmart had 1–2 questions each, FY2023/2024 had 9 of 30, and there was one
+cross-company question. Now 28 single-fact, 9 cross-year, 3 cross-company, 10
+unanswerable. Every evidence quote was checked against the filing text and the
+section chunker. The 4 new unanswerable questions name a company and year in the
+corpus and ask for a fact the filing does not disclose (Prime members, H100 units,
+YouTube subscribers, employees added through Hess), so only the model can refuse
+them; the "no passages" gate cannot.
+
+**Evidence** (current pipeline: hybrid, extracted filters, per entity, Cohere Rerank 3.5):
+
+| | 24 answerable (Week 3) | 40 answerable |
+| --- | --- | --- |
+| hit@6 | 1.00 | 1.00 |
+| MRR@20 | 0.90 | 0.88 |
+| Evidence recall@6 | 0.98 | 0.98 (0.975) |
+| Refusal accuracy | 1.00 (6) | 1.00 (10) |
+| False refusals | 0 | 0 |
+| Citations valid | ~1.0 | 0.975 |
+| Retrieval latency p50 / p95 | 528 / 2,145 ms | 564 / 6,063 ms (620 / 7,783 on a first run) |
+
+What the larger set found:
+- **A wrong answer that passes every check (nvda-003).** Asked for Data Center
+  revenue growth (142%), the model gave 162%, the growth of Data Center
+  *computing*, from the same paragraph. The number is in the cited passage, so
+  the citation check passes. Only a correctness metric against the ground truth
+  catches this: the reason for the Ragas re-baseline (task 3).
+- **A derived number without shown arithmetic (aapl-006).** "An increase of
+  approximately 5,000" with no "166,000 - 161,000" and no citation, so the
+  sentence is flagged as uncited. Left strict: a flagged sentence is the safe failure.
+- **Cross-year evidence misses:** googl-002 (as before) and jpm-004, where the
+  FY2024 headline sentence is not in that year's 3 slots. The answer is still
+  right, using the 2024 column of the FY2025 filing's table.
+- **Multi-entity latency:** retrieval for 2–3 entity questions takes 3.5–5.4 s
+  (aapl-006 searches 3 years), against ~0.45 s for one entity. The cost grows
+  with the number of entities, not the size of the set; likely rerank calls
+  throttled or retried. Measure with the per-stage spans before changing anything.
+- **MRR understates cross-year ranking.** The interleave puts the first entity's
+  top chunk at rank 1, so a question whose first evidence belongs to the second
+  entity scores rank 2 (MRR 0.5) even when both are at the top of their own
+  searches. Read cross-year results by evidence recall, not MRR.
+
+**Labelling fix:** cmp-003 first used a table row (`| Google Cloud | 43,229 |
+58,705 |`) as evidence; the filing also says it in prose ("an increase in
+Google Cloud revenues of $15.5 billion, or 36%"), which is what the model
+retrieved and cited. The evidence now quotes the prose, and cmp-003's evidence
+recall goes from 0.5 to 1.0.
+
+**Filter extraction:** tickers exact 50/50. Years differ from labels for 9 by
+design: 5 name no year, 2 name years outside the corpus, jnj-002 names 2024 as
+the comparison year, and aapl-006's "from 2023 to 2025" is read as a range.
+
 ## 2026-12-07 · Telemetry: OpenTelemetry spans per stage, exporter off by default
 
 **Chosen:** `rag_app.telemetry` creates one trace per request with a span per
