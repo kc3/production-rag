@@ -318,7 +318,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     contact = os.environ.get("SEC_CONTACT", "")
     if "@" not in contact:
-        raise SystemExit('Set SEC_CONTACT, e.g. SEC_CONTACT="Your Name you@example.com"')
+        raise SystemExit(
+            'Set SEC_CONTACT, e.g. SEC_CONTACT="Your Name you@example.com"'
+        )
 
     wanted = {t.upper() for t in args.ticker} if args.ticker else None
     filings = [

@@ -9,7 +9,7 @@ from the database, never typed by hand.
     uv run python eval/ablation.py run
 
     # Add optional rows (local reranker needs `uv sync --extra local`):
-    uv run python eval/ablation.py run --with 5-nobatch 5-d10 4-bge
+    uv run python eval/ablation.py run --with 5-nobatch 5-d10 5-nohdr 5-h2 5-ctx
 
     # Only some rows (e.g. after a change that touches reranking):
     uv run python eval/ablation.py run --only 4 5 5-d10
@@ -119,6 +119,21 @@ CONFIGS: tuple[Config, ...] = (
         "4-bge",
         "4 + bge-reranker-v2-m3, local",
         ("--retriever", "hybrid", "--filters", "extracted", "--rerank", BGE),
+        optional=True,
+    ),
+    Config(
+        "5-nohdr",
+        "5 on chunks without header lines",
+        (
+            "--retriever",
+            "hybrid",
+            "--filters",
+            "extracted",
+            "--rerank",
+            COHERE,
+            "--chunker",
+            "section-800-nohdr",
+        ),
         optional=True,
     ),
     Config(
