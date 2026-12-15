@@ -69,6 +69,5 @@ def test_main_exit_code_markdown_and_step_summary(tmp_path, monkeypatch):
 
 def test_committed_baseline_gates_every_reported_metric():
     base = json.loads((ROOT / "eval" / "baseline.json").read_text())
-    assert {"context_recall", "key_facts", "refusal_accuracy", "faithfulness"} <= set(
-        base
-    )
+    gated = {"context_recall", "key_facts", "refusal_accuracy", "answer_rate"}
+    assert gated <= set(base)

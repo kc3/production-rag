@@ -4,6 +4,44 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-15 · Gate proven with top-k = 1; answer rate added to the gate
+
+**Test:** a branch that sets `TOP_K = 1` (one passage to the LLM instead of 6),
+evaluated on all 50 questions and compared with the baseline. Closed unmerged.
+
+| Metric | Baseline | Rerun, same commit | Top-k = 1 |
+| --- | --- | --- | --- |
+| Faithfulness | 0.988 | 0.988 | 0.850 ❌ |
+| Answer relevancy | 0.944 | 0.946 | 0.620 ❌ |
+| Context precision | 0.742 | 0.735 | 0.650 ❌ |
+| Context recall | 0.975 | 0.975 | 0.704 ❌ |
+| Refusal accuracy | 1.000 | 1.000 | 1.000 |
+| Citations valid | 0.975 | 0.975 | 1.000 |
+| Key facts | 0.975 | 0.975 | 0.650 ❌ |
+| Answer rate (new) | — | 1.000 | 0.650 ❌ |
+
+- **Noise:** rerunning the baseline commit moved no metric by more than 0.008, so
+  the 0.03 tolerance sits well above judge noise and needs no per-metric values.
+- **What top-k 1 breaks:** the model refused 14 of 40 answerable questions: all 9
+  cross-year, all 3 cross-company (one passage covers one company or year) and 2
+  single-fact ones whose answer spans two passages. It never answered half a
+  comparison; every key-fact miss is a refusal.
+- **Two metrics improve or hold when the pipeline gets worse.** Refusal accuracy
+  stays 1.00 (refusing more is never penalised on unanswerable questions), and
+  citations valid rises to 1.00 because it is measured only over answered
+  questions. Neither can catch a pipeline that refuses too much.
+
+**Chosen:** add `answer_rate` (share of answerable questions not refused,
+baseline 1.00) to the gate. It is the counterpart of refusal accuracy: together
+they fail both "refuses everything" and "answers everything". Before, false
+refusals were only printed, because the gate assumes higher is better; as a rate
+of answered questions it fits that rule. In this test key facts caught the
+regression too, but only because every miss was a refusal; answer rate names the
+failure directly.
+
+The rerun and top-k results above were computed before `answer_rate` existed;
+its values were derived from the same runs' per-question refusals.
+
 ## 2026-12-15 · Regression gate: every baseline metric, missing fails, tolerance 0.03
 
 **Chosen:** `eval/check_regression.py` gates every metric in `eval/baseline.json`

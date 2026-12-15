@@ -63,6 +63,7 @@ def test_main_scores_answerable_with_ragas_and_unanswerable_by_refusal(
         "faithfulness": 0.9,
         "context_recall": 0.5,
         "refusal_accuracy": 0.5,
+        "answer_rate": 1.0,
     }
     detail = [
         json.loads(line)
@@ -153,3 +154,13 @@ def test_every_answerable_golden_row_has_key_facts():
         row = json.loads(line)
         if row["type"] != "unanswerable":
             assert row.get("key_facts"), row["id"]
+
+
+def test_answer_rate_counts_refused_answerable_questions():
+    rows = [{"type": "single_fact"}, {"type": "cross_year"}, {"type": "unanswerable"}]
+    results = [{"answer": "A [1]"}, {"answer": "Not found in the filings."}] * 1 + [
+        {"answer": "Not found in the filings."}
+    ]
+    scores, refused = run_ragas.refusal_scores(rows, results)
+    assert scores == {"refusal_accuracy": 1.0, "answer_rate": 0.5}
+    assert refused == [False, True, True]

@@ -5,5 +5,6 @@
   "context_recall": 0.975,
   "refusal_accuracy": 1.0,
   "citations_valid": 0.975,
-  "key_facts": 0.975
+  "key_facts": 0.975,
+  "answer_rate": 1.0
 }

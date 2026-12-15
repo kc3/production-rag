@@ -20,7 +20,8 @@ Scoring:
     and the citation check both pass those). Recall, not F1: answers may add true
     details from the filing that the short ground truth leaves out.
   - Unanswerable rows: refusal accuracy, i.e. the pipeline answered exactly
-    "Not found in the filings." (no LLM judge needed).
+    "Not found in the filings." (no LLM judge needed). Answerable rows: answer
+    rate, the share not refused, so refusing everything cannot pass the gate.
   - key_facts (no judge): share of answerable rows whose answer states every one of
     the row's `key_facts`. A fact is a figure ("142%", "$57.0 billion", "228,000";
     "~37,000" allows 2%) matched against the answer's figures of the same kind
@@ -219,7 +220,9 @@ def refusal_scores(rows, results):
     if unans:
         scores["refusal_accuracy"] = sum(unans) / len(unans)
     if ans:
-        # Reported, not gated: lower is better, and check_regression assumes higher is better.
+        # Share of answerable questions the pipeline answered: the other half of
+        # refusal behaviour, as a higher-is-better rate so the gate can hold it.
+        scores["answer_rate"] = 1 - sum(ans) / len(ans)
         print(
             f"false refusals on answerable questions: {sum(ans)}/{len(ans)}",
             file=sys.stderr,

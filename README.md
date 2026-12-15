@@ -46,6 +46,8 @@ Retrieval only (no answer generation, no LLM judge), on the 40 answerable questi
 - Context precision is 0.96 for single-fact questions and lower for cross-year (0.22) and cross-company (0.31) ones, because one search per company or year fills the 6 slots with chunks from each, by design.
 - About 1.4 s per question at p50 (retrieval ~0.5 s, generation ~1 s) and ~$0.0035 per uncached question.
 
+**Regression gate.** `eval/check_regression.py` compares a run with `eval/baseline.json` and fails if any gated metric is missing, null, or more than 0.03 below baseline. Gated: faithfulness, answer relevancy, context precision, context recall, refusal accuracy, answer rate, citations valid and key facts. Rerunning the baseline commit moved no metric by more than 0.008. A change that passes the LLM one passage instead of six (top-k = 1) fails 6 of the 8 metrics; it refuses 14 of the 40 answerable questions, including every cross-year and cross-company one. It writes the comparison as a Markdown table, for the GitHub job summary and a PR comment.
+
 ## How it works
 
 ```mermaid
