@@ -34,7 +34,7 @@ from rag_app.retrieval.hybrid import search_per_entity
 from rag_app.retrieval.vector import Filters, Hit
 from rag_app.telemetry import clean_attrs, set_attrs, span, tracer
 
-TOP_K = 6  # passages the LLM sees
+TOP_K = 1  # passages the LLM sees
 MAX_TOKENS = 800
 
 
