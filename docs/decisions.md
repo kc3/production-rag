@@ -4,6 +4,35 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-15 · Regression gate: every baseline metric, missing fails, tolerance 0.03
+
+**Chosen:** `eval/check_regression.py` gates every metric in `eval/baseline.json`
+(faithfulness, answer relevancy, context precision, context recall, refusal
+accuracy, citations valid, key facts). A metric fails when it is missing from the
+results, is not a number (a crashed judge writes NaN or null), or is more than 0.03
+below its baseline. It writes a Markdown table (`--markdown`, and the GitHub job
+summary) for the PR comment. Result metrics outside the baseline, such as Ragas
+answer correctness, are listed and not gated.
+
+**Instead of:**
+- *Defaulting a missing metric to 0 and comparing.* The old script did this and
+  printed the comparison, but a metric that the run stopped producing is a broken
+  eval, and the message should say so rather than show a drop to 0.
+- *Tolerance 0.05.* On 40 answerable questions one question moves a rate by 0.025,
+  so 0.05 let two questions regress unnoticed. 0.03 lets one through, which absorbs
+  a single flaky judge call, and fails on two.
+- *Gating answer correctness.* Not reliable enough to gate (see the Ragas
+  re-baseline entry); key facts is the correctness gate.
+
+**Watch:** the tolerance assumes judge noise below one question per metric. Two
+runs of the same commit will show whether answer relevancy and context precision,
+the judge-heavy metrics, stay inside 0.03; if not, those two get a per-metric
+tolerance instead of a looser global one.
+
+**Also:** CI runs mypy on `src/` (default strictness; stubs missing for boto3,
+botocore and the optional local reranker are ignored). It found one type error:
+the CLI built `"Refused: " + reason` where `reason` is typed `str | None`.
+
 ## 2026-12-09 · Ragas re-baseline; correctness gated by key facts, not Ragas answer correctness
 
 **Chosen:** `eval/baseline.json` replaced (it held the Week 1 naive pipeline on 10

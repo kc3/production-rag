@@ -320,7 +320,7 @@ async def _cli(args: argparse.Namespace) -> None:
         print(json.dumps(ans.to_dict(), indent=2, default=str))
         return
     print(ans.text)
-    print(f"\n{'Refused: ' + ans.reason if ans.refused else 'Sources:'}")
+    print(f"\n{f'Refused: {ans.reason}' if ans.refused else 'Sources:'}")
     for s in ans.passages:
         mark = "*" if s.n in ans.cited else " "
         score = f"{s.score:.3f}" if s.score is not None else "-"

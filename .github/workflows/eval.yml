@@ -1,11 +1,11 @@
 name: eval
-# Manual for now: run_ragas.py needs Bedrock credentials and a built index, and CI
-# has neither until the Week 5 AWS setup (OIDC role + RDS). Restore this trigger then:
-#   pull_request:
-#     paths: ["src/rag_app/**", "eval/**"]
-# Until then, run eval/retrieval_metrics.py and eval/run_ragas.py locally before merging.
+# Manual until Week 5 gives CI Bedrock credentials (OIDC role) and an indexed RDS.
+# Then add:  pull_request: { paths: ["src/rag_app/**", "eval/**"] }
 on:
   workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: write
 jobs:
   ragas:
     runs-on: ubuntu-latest
@@ -14,5 +14,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - run: pip install -e ".[dev]"
-      - run: python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json
-      - run: python eval/check_regression.py --baseline eval/baseline.json --results eval/results.json --tolerance 0.05
+      - run: python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json --pipeline rag
+      - run: python eval/check_regression.py --baseline eval/baseline.json --results eval/results.json --markdown eval/regression.md
+      - if: always() && github.event_name == 'pull_request'
+        uses: marocchino/sticky-pull-request-comment@v2
+        with: { path: eval/regression.md }
