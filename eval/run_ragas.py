@@ -56,7 +56,11 @@ METRIC_NAMES = {
     "context_recall": "context_recall",
     "factual_correctness": "answer_correctness",  # column may carry "(mode=recall)"
 }
-JUDGE_WORKERS = int(os.environ.get("RAG_JUDGE_WORKERS", "4"))  # Bedrock throttles more
+# Concurrent judge calls. Context metrics send all 6 passages per call, so Sonnet's
+# tokens-per-minute quota throttles well before its request quota; 2 is safe.
+JUDGE_WORKERS = int(os.environ.get("RAG_JUDGE_WORKERS", "2"))
+# A run with more failed judge scores than this is not a usable result: rerun it.
+MAX_JUDGE_FAILURES = float(os.environ.get("RAG_MAX_JUDGE_FAILURES", "0.05"))
 PLACEHOLDER_SCORES = {
     "faithfulness": 0.0,
     "answer_relevancy": 0.0,
@@ -292,12 +296,19 @@ def ragas_scores(rows, results):
             )
         )
     else:
+        from botocore.config import Config
+
+        # Adaptive mode backs off and rate-limits the client after a throttle, below
+        # Ragas's own retries; together they ride out a busy quota instead of failing.
+        retry_config = Config(retries={"max_attempts": 10, "mode": "adaptive"})
         judge = LangchainLLMWrapper(
-            ChatBedrockConverse(model=JUDGE_MODEL, temperature=0, max_tokens=4096),
+            ChatBedrockConverse(
+                model=JUDGE_MODEL, temperature=0, max_tokens=4096, config=retry_config
+            ),
             is_finished_parser=bedrock_is_finished,
         )
         embeddings = LangchainEmbeddingsWrapper(
-            BedrockEmbeddings(model_id=JUDGE_EMBED_MODEL)
+            BedrockEmbeddings(model_id=JUDGE_EMBED_MODEL, config=retry_config)
         )
     result = evaluate(
         EvaluationDataset.from_list(samples),
@@ -310,7 +321,7 @@ def ragas_scores(rows, results):
         ],
         llm=judge,
         embeddings=embeddings,
-        run_config=RunConfig(max_workers=JUDGE_WORKERS),
+        run_config=RunConfig(max_workers=JUDGE_WORKERS, max_retries=10, max_wait=120),
     )
     df = result.to_pandas()
     columns = {
@@ -325,10 +336,17 @@ def ragas_scores(rows, results):
     ]
     means = {name: float(df[c].mean(skipna=True)) for c, name in columns.items()}
     failed = int(df[list(columns)].isna().sum().sum())
+    total = len(df) * len(columns)
     if failed:  # a judge call that errored or was cut off scores NaN and is left out of the mean
         print(
-            f"::warning::{failed} Ragas scores failed (NaN), excluded from means",
+            f"::warning::{failed}/{total} Ragas scores failed (NaN), excluded from means",
             file=sys.stderr,
+        )
+    if total and failed / total > MAX_JUDGE_FAILURES:
+        raise SystemExit(
+            f"{failed}/{total} Ragas scores failed (over {MAX_JUDGE_FAILURES:.0%}), most "
+            "likely Bedrock throttling: the means are not usable. Rerun with fewer "
+            "workers (RAG_JUDGE_WORKERS=1)."
         )
     return means, per_row
 
