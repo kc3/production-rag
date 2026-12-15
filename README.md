@@ -29,7 +29,22 @@ Retrieval only (no answer generation, no LLM judge), on the 40 answerable questi
 - Latency: retrieval without reranking is ~160 ms at p50 and ~215 ms at p95. Cohere adds ~0.35 s at p50. The p95 tail was Bedrock throttling: reranking all of a question's companies or years in one call instead of one call per entity cut throttled retries from 35 to 12 and retrieval p95 from 7.3 s to 3.2 s, with identical results. The depth-10 row kept recall within one passage, but it ran straight after row 5 while throttled, so its latency is not comparable.
 - On the earlier 30-question set, the local bge-reranker-v2-m3 took ~3 s per question on an Apple GPU and did worse on cross-year questions, so it is kept for offline work only ([decision log](docs/decisions.md)).
 
-**End to end** (all 50 questions, Claude Haiku 4.5 answering, current pipeline): refusal accuracy **1.00** on the 10 unanswerable questions (0.00 for the Week 1 baseline), **0** false refusals on the 40 answerable ones, and 39 of 40 answers cite a passage for every sentence with a figure (the other stated a derived number without showing the calculation). About 1.4 s per question at p50 (retrieval ~0.5 s, generation ~1 s) and ~$0.0035 per uncached question. Citation checks cannot catch a right-looking number from the wrong line of a passage (nvda-003 gave Data Center *computing* growth for Data Center growth), so Ragas answer correctness is re-baselined in Week 4; the Week 1 baseline on 10 MSFT questions was faithfulness 0.88, answer relevancy 0.71, context precision 0.36, context recall 0.81.
+**End to end** (all 50 questions, Claude Haiku 4.5 answering, Claude Sonnet 4.6 judging Ragas metrics on the 40 answerable ones):
+
+| Metric | Week 1 baseline | Current pipeline |
+| --- | --- | --- |
+| Faithfulness | 0.88 | **0.99** |
+| Answer relevancy | 0.71 | **0.94** |
+| Context precision | 0.36 | **0.74** |
+| Context recall | 0.81 | **0.975** |
+| Refusal accuracy (10 unanswerable) | 0.00 | **1.00**, with 0 false refusals on the 40 answerable |
+| Citations valid | — | **0.975** |
+| Key facts stated | — | **0.975** |
+
+- The Week 1 baseline is the naive pipeline on 10 Microsoft questions, so it is a reference point, not a like-for-like comparison.
+- **Key facts** is a deterministic correctness check: each golden answer lists the figures or phrases that answer the question, and the answer must state each one, within rounding. It caught the one wrong answer (nvda-003 gave the growth of Data Center *computing*, 162%, for Data Center growth, 142%), which faithfulness and the citation check pass because the figure is in the passage. Ragas answer correctness scored that answer 0.80 and scored two correct answers 0.0, so it is reported in the run detail but not used as a gate ([decision log](docs/decisions.md)).
+- Context precision is 0.96 for single-fact questions and lower for cross-year (0.22) and cross-company (0.31) ones, because one search per company or year fills the 6 slots with chunks from each, by design.
+- About 1.4 s per question at p50 (retrieval ~0.5 s, generation ~1 s) and ~$0.0035 per uncached question.
 
 ## How it works
 

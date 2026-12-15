@@ -4,16 +4,29 @@ Usage:
     python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json
     python eval/run_ragas.py ... --pipeline rag              # Week 3 pipeline (generation/chain.py)
     python eval/run_ragas.py ... --pipeline rag --no-ragas   # refusals and citations only, no judge
+    python eval/run_ragas.py ... --pipeline rag --record     # also store the run in eval_runs
 
 Each dataset line has at least {"question", "ground_truth"}; golden rows also
 carry "type" (single_fact | cross_year | unanswerable) and evidence quotes.
 Placeholder rows (question or ground_truth equal to "...") are skipped.
 
 Scoring:
-  - Answerable rows: Ragas faithfulness, answer relevancy, context precision and
-    context recall, judged by a Claude model on Bedrock (RAG_JUDGE_MODEL).
+  - Answerable rows: Ragas faithfulness, answer relevancy, context precision,
+    context recall and answer correctness, judged by a Claude model on Bedrock
+    (RAG_JUDGE_MODEL). Answer correctness is Ragas FactualCorrectness in recall
+    mode: the share of the ground truth's claims that the answer supports. It is
+    the only metric that compares the answer with the ground truth, so it catches a
+    figure that is in the passages but answers a different question (faithfulness
+    and the citation check both pass those). Recall, not F1: answers may add true
+    details from the filing that the short ground truth leaves out.
   - Unanswerable rows: refusal accuracy, i.e. the pipeline answered exactly
     "Not found in the filings." (no LLM judge needed).
+  - key_facts (no judge): share of answerable rows whose answer states every one of
+    the row's `key_facts`. A fact is a figure ("142%", "$57.0 billion", "228,000";
+    "~37,000" allows 2%) matched against the answer's figures of the same kind
+    (percent, dollars, count) within the fact's rounding, or a phrase matched as
+    text. "a | b" accepts either. Wrong figures fail it even when they are in the
+    passages, which faithfulness and the citation check cannot see.
 Per-question results go to <out>.detail.jsonl for debugging.
 
 Requires AWS credentials for Bedrock (e.g. AWS_PROFILE=rag-admin, AWS_REGION=us-east-1)
@@ -24,6 +37,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -40,7 +54,9 @@ METRIC_NAMES = {
     "answer_relevancy": "answer_relevancy",
     "llm_context_precision_with_reference": "context_precision",
     "context_recall": "context_recall",
+    "factual_correctness": "answer_correctness",  # column may carry "(mode=recall)"
 }
+JUDGE_WORKERS = int(os.environ.get("RAG_JUDGE_WORKERS", "4"))  # Bedrock throttles more
 PLACEHOLDER_SCORES = {
     "faithfulness": 0.0,
     "answer_relevancy": 0.0,
@@ -124,6 +140,60 @@ def run_rag_pipeline(questions):
     return asyncio.run(run())
 
 
+_NUM = re.compile(
+    r"(?P<cur>\$)?\s?(?P<n>\d[\d,]*(?:\.\d+)?)\s*(?P<pct>%|percent\b)?"
+    r"\s*(?P<scale>billion|million|thousand)?",
+    re.IGNORECASE,
+)
+_FACT_NUM = re.compile(
+    r"~?\s*\$?\s?\d[\d,]*(?:\.\d+)?\s*(%|billion|million|thousand)?", re.IGNORECASE
+)
+_SCALE = {"billion": 1e9, "million": 1e6, "thousand": 1e3, "": 1.0}
+
+
+def figures(text):
+    """(kind, value, last-digit unit) for every number in the text; kind = pct | money | count."""
+    out = []
+    for m in _NUM.finditer(text):
+        digits = m.group("n").replace(",", "")
+        scale = _SCALE[(m.group("scale") or "").lower()]
+        decimals = len(digits.split(".")[1]) if "." in digits else 0
+        kind = "pct" if m.group("pct") else "money" if m.group("cur") else "count"
+        out.append((kind, float(digits) * scale, 10.0**-decimals * scale))
+    return out
+
+
+def fact_present(fact, answer):
+    """A figure within its own rounding (2% with a leading ~), or a phrase as text."""
+    if " | " in fact:
+        return any(fact_present(f, answer) for f in fact.split(" | "))
+    fact = fact.strip()
+    if _FACT_NUM.fullmatch(fact):
+        approx = fact.startswith("~")
+        kind, value, unit = figures(fact.lstrip("~ "))[0]
+        tol = 0.02 * value if approx else unit / 2 + 1e-9 * value
+        return any(k == kind and abs(v - value) <= tol for k, v, _ in figures(answer))
+
+    def norm(s):
+        return re.sub(r"\s+", " ", s).lower()
+
+    return norm(fact) in norm(answer)
+
+
+def key_fact_scores(rows, results):
+    """Share of answerable rows that state all their key facts, plus what each row missed."""
+    missing, checked = {}, 0
+    for i, (row, res) in enumerate(zip(rows, results, strict=True)):
+        facts = row.get("key_facts")
+        if is_unanswerable(row) or not facts:
+            continue
+        checked += 1
+        missing[i] = [f for f in facts if not fact_present(f, res["answer"])]
+    if not checked:
+        return {}, missing
+    return {"key_facts": sum(not m for m in missing.values()) / checked}, missing
+
+
 def citation_scores(results):
     """Share of answered questions whose citations all point at real passages and
     cover every sentence with a figure. Only the rag pipeline reports citations."""
@@ -176,10 +246,11 @@ def ragas_scores(rows, results):
     """Mean Ragas metrics over answerable rows, plus per-row scores."""
     warnings.filterwarnings("ignore", category=DeprecationWarning)
     from langchain_aws import BedrockEmbeddings, ChatBedrockConverse
-    from ragas import EvaluationDataset, evaluate
+    from ragas import EvaluationDataset, RunConfig, evaluate
     from ragas.embeddings import LangchainEmbeddingsWrapper
     from ragas.llms import LangchainLLMWrapper
     from ragas.metrics import (
+        FactualCorrectness,
         Faithfulness,
         LLMContextPrecisionWithReference,
         LLMContextRecall,
@@ -235,21 +306,79 @@ def ragas_scores(rows, results):
             ResponseRelevancy(),
             LLMContextPrecisionWithReference(),
             LLMContextRecall(),
+            FactualCorrectness(mode="recall"),
         ],
         llm=judge,
         embeddings=embeddings,
+        run_config=RunConfig(max_workers=JUDGE_WORKERS),
     )
     df = result.to_pandas()
+    columns = {
+        c: METRIC_NAMES[base]
+        for c in df.columns
+        for base in METRIC_NAMES
+        if c == base or c.startswith(base + "(")
+    }
     per_row = [
-        {METRIC_NAMES[c]: _num(df.iloc[i][c]) for c in METRIC_NAMES if c in df.columns}
+        {name: _num(df.iloc[i][c]) for c, name in columns.items()}
         for i in range(len(df))
     ]
-    means = {
-        METRIC_NAMES[c]: float(df[c].mean(skipna=True))
-        for c in METRIC_NAMES
-        if c in df.columns
-    }
+    means = {name: float(df[c].mean(skipna=True)) for c, name in columns.items()}
+    failed = int(df[list(columns)].isna().sum().sum())
+    if failed:  # a judge call that errored or was cut off scores NaN and is left out of the mean
+        print(
+            f"::warning::{failed} Ragas scores failed (NaN), excluded from means",
+            file=sys.stderr,
+        )
     return means, per_row
+
+
+def by_type(rows, per_row):
+    """Mean of each Ragas metric per question type, e.g. to see cross-year correctness."""
+    groups = {}
+    for i, scores in per_row.items():
+        t = rows[i].get("type", "single_fact")
+        for name, v in scores.items():
+            if v is not None:
+                groups.setdefault(t, {}).setdefault(name, []).append(v)
+    return {
+        t: {"n": sum(1 for i in per_row if rows[i].get("type", "single_fact") == t)}
+        | {name: round(sum(vs) / len(vs), 4) for name, vs in sorted(m.items())}
+        for t, m in sorted(groups.items())
+    }
+
+
+def record(args, scores, breakdown):
+    import subprocess
+
+    import psycopg
+    from psycopg.types.json import Jsonb
+
+    sha = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    config = {
+        "kind": "ragas",
+        "pipeline": args.pipeline,
+        "judge": JUDGE_MODEL,
+        "judge_embeddings": JUDGE_EMBED_MODEL,
+        "ragas": not args.no_ragas,
+    }
+    profile = os.environ.get("RAG_LLM") or args.pipeline
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        conn.execute(
+            "INSERT INTO eval_runs (git_sha, profile, dataset, config, metrics) VALUES (%s, %s, %s, %s, %s)",
+            (
+                sha or None,
+                profile,
+                args.dataset,
+                Jsonb(config),
+                Jsonb({**scores, "by_type": breakdown}),
+            ),
+        )
 
 
 def _num(v):
@@ -275,9 +404,13 @@ def main():
         action="store_true",
         help="Skip the LLM judge: refusal and citation scores only",
     )
+    parser.add_argument(
+        "--record", action="store_true", help="Store the run in eval_runs"
+    )
     args = parser.parse_args()
 
     rows = load_rows(args.dataset)
+    breakdown = {}
     if not rows:
         print(
             "::warning::No non-placeholder rows in dataset; placeholder scores written"
@@ -287,6 +420,8 @@ def main():
         results = run_pipeline([r["question"] for r in rows], args.pipeline)
         scores, refused = refusal_scores(rows, results)
         scores.update(citation_scores(results))
+        facts, missing = key_fact_scores(rows, results)
+        scores.update(facts)
 
         answerable = [i for i, r in enumerate(rows) if not is_unanswerable(r)]
         per_row = {}
@@ -296,6 +431,7 @@ def main():
             )
             scores = {**means, **scores}
             per_row = dict(zip(answerable, row_scores, strict=True))
+            breakdown = by_type(rows, per_row)
 
         detail = [
             {
@@ -308,6 +444,7 @@ def main():
                 "refused": refused[i],
                 "refusal_reason": res.get("refusal_reason"),
                 "citations": res.get("citations"),
+                "missing_facts": missing.get(i),
                 "timings_ms": res.get("timings_ms"),
                 "scores": per_row.get(i, {}),
             }
@@ -320,7 +457,12 @@ def main():
     with open(detail_path, "w") as f:
         f.writelines(json.dumps(d, ensure_ascii=False) + "\n" for d in detail)
     print(json.dumps(scores, indent=2))
+    if breakdown:
+        print(json.dumps({"by_type": breakdown}, indent=2), file=sys.stderr)
     print(f"per-question detail: {detail_path}", file=sys.stderr)
+    if args.record:
+        record(args, scores, breakdown)
+        print("Recorded in eval_runs", file=sys.stderr)
     return 0
 
 

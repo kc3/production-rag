@@ -4,6 +4,56 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-09 · Ragas re-baseline; correctness gated by key facts, not Ragas answer correctness
+
+**Chosen:** `eval/baseline.json` replaced (it held the Week 1 naive pipeline on 10
+MSFT questions) with the current pipeline on all 50 questions, judged by Claude
+Sonnet 4.6 on Bedrock. Answer correctness is gated by a deterministic check,
+`key_facts`: each answerable golden row lists the figures or phrases that answer
+its question ("142%", "$57.0 billion", "July 2025"), and the answer must state each
+one. Figures match by kind (percent, dollars, count) within the fact's own rounding
+("$58.5 billion" accepts "$58.471 billion"; "~37,000" allows 2%). Ragas answer
+correctness is still reported, not gated.
+
+**Evidence** (40 answerable + 10 unanswerable, commit `f81374a`):
+
+| Metric | Week 1 baseline (10 MSFT, naive) | Now (50, current pipeline) |
+| --- | --- | --- |
+| Faithfulness | 0.88 | 0.99 |
+| Answer relevancy | 0.71 | 0.94 |
+| Context precision | 0.36 | 0.74 |
+| Context recall | 0.81 | 0.975 |
+| Refusal accuracy | 0.00 | 1.00 |
+| Citations valid | — | 0.975 |
+| Key facts | — | 0.975 (39/40; nvda-003 misses "142%") |
+| Ragas answer correctness (not gated) | — | 0.79 |
+
+By type, context precision is 0.96 for single-fact questions but 0.22 cross-year
+and 0.31 cross-company: the interleave fills the 6 slots with chunks from each
+entity, and the judge marks the ones that do not hold the evidence as irrelevant,
+including some at rank 1. That is the per-entity design working as intended, so
+read precision by type.
+
+**Why not Ragas answer correctness** (`FactualCorrectness`, recall mode):
+- *It missed the one wrong answer.* nvda-003 says Data Center revenue grew 162%
+  (the computing line) instead of 142%, and scored 0.80: one wrong claim out of
+  the reference's five, the other four (Hopper, LLMs, ...) being right.
+- *It failed correct answers.* nvda-002 scored 0.0 for omitting a figure the
+  question did not ask for. jnj-001 scored 0.0 for giving both J&J figures the
+  filing reports (138,200 FTE positions, 140,800 employees); the golden answer
+  only had the first. msft-003, meta-001, wmt-003 and jpm-001 scored 0.4–0.5 for
+  leaving out context the reference added ("driven by demand", "up 6%", ROE).
+- A gate on it would fail on judge noise and pass the real error. The key-fact
+  check finds exactly nvda-003 on the same 40 answers, costs nothing, and does
+  not vary between runs.
+
+**Golden set fix:** jnj-001's ground truth now gives both figures, and its key
+fact accepts either.
+
+**Judge failures:** 3 of 200 Ragas scores came back empty (answer relevancy on
+msft-007, googl-001, nvda-003); means exclude them. With 4 judge workers there
+was no throttling warning.
+
 ## 2026-12-08 · One rerank call per question, not one per entity
 
 **Chosen:** for questions naming several companies or years,

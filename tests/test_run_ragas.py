@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location(
     "run_ragas", ROOT / "eval" / "run_ragas.py"
@@ -79,3 +81,75 @@ def test_placeholder_rows_give_stub_scores(tmp_path, monkeypatch):
     )
     assert run_ragas.main() == 0
     assert json.loads(out.read_text()) == run_ragas.PLACEHOLDER_SCORES
+
+
+def test_by_type_means_per_question_type_and_skips_failed_scores():
+    rows = [
+        {"type": "single_fact"},
+        {"type": "cross_year"},
+        {"type": "single_fact"},
+        {"type": "unanswerable"},
+    ]
+    per_row = {
+        0: {"answer_correctness": 1.0, "faithfulness": 1.0},
+        1: {"answer_correctness": 0.5, "faithfulness": None},
+        2: {"answer_correctness": 0.0, "faithfulness": 0.5},
+    }
+    out = run_ragas.by_type(rows, per_row)
+    assert out["single_fact"] == {
+        "n": 2,
+        "answer_correctness": 0.5,
+        "faithfulness": 0.75,
+    }
+    assert out["cross_year"] == {"n": 1, "answer_correctness": 0.5}
+    assert "unanswerable" not in out
+
+
+@pytest.mark.parametrize(
+    ("fact", "answer", "ok"),
+    [
+        (
+            "142%",
+            "Data Center revenue grew 162%",
+            False,
+        ),  # nvda-003: wrong line of the passage
+        ("142%", "up 142% from a year ago", True),
+        (
+            "$58.5 billion",
+            "net income was $58.471 billion",
+            True,
+        ),  # within the fact's rounding
+        ("$1.5 billion", "a decline of $1.423 billion", False),
+        ("$19.19 billion", "an operating loss of $19,193 million", True),
+        ("2.9%", "2.9 million associates", False),  # same digits, different kind
+        ("7%", "grew 17%", False),
+        ("~37,000", "about 37,180 more employees", True),
+        ("July 2025", "completed in july 2025 [1]", True),
+        ("138,200 | 140,800", "approximately 140,800 employees", True),
+    ],
+)
+def test_fact_present(fact, answer, ok):
+    assert run_ragas.fact_present(fact, answer) is ok
+
+
+def test_key_fact_scores_skips_unanswerable_and_reports_misses():
+    rows = [
+        {"type": "single_fact", "key_facts": ["142%", "Hopper"]},
+        {"type": "single_fact", "key_facts": ["34%"]},
+        {"type": "unanswerable"},
+    ]
+    results = [
+        {"answer": "Grew 162%, driven by Hopper [1]."},
+        {"answer": "Grew 34% [1]."},
+        {"answer": "Not found in the filings."},
+    ]
+    scores, missing = run_ragas.key_fact_scores(rows, results)
+    assert scores == {"key_facts": 0.5}
+    assert missing == {0: ["142%"], 1: []}
+
+
+def test_every_answerable_golden_row_has_key_facts():
+    for line in (ROOT / "eval" / "dataset.jsonl").read_text().splitlines():
+        row = json.loads(line)
+        if row["type"] != "unanswerable":
+            assert row.get("key_facts"), row["id"]
