@@ -238,3 +238,4 @@ eval/retrieval*.detail.jsonl
 
 # Ablation runner outputs (the README table is generated from eval_runs)
 eval/ablation/
+eval/regression*.md
