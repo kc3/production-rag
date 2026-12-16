@@ -4,6 +4,89 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-15 · Open demo: a site-wide daily limit instead of an API key
+
+**Chosen:** the public demo needs no key. A limit of 500 questions per UTC day covers
+all visitors together, and each visitor may make 10 requests a minute. At about $0.0035
+per question, the daily limit holds model spend to about $1.75 a day. The rate limit
+alone, at its default of 30 a minute, would let one script spend about $150 a day.
+
+- **Counted before the models are called, in one SQL upsert** (`daily_usage`), so
+  parallel requests cannot overshoot: 50 at once against a limit of 10 let exactly 10
+  through. If the count fails, the request does too.
+- **Cached answers are not counted.** They cost nothing and keep working at the limit.
+- **Visitors are told apart by `CloudFront-Viewer-Address`**, which CloudFront sets
+  itself. Behind the load balancer every connection looks the same, and
+  `X-Forwarded-For` can be forged. IPv6 visitors count per /64.
+
+**Fixed on the way:** with no keys configured, any `X-API-Key` value got its own rate
+limit, so a random one per request avoided it. The limiter also kept every visitor in
+memory forever; it now forgets them each minute.
+
+**Instead of:**
+- *An API key in the page.* Anyone can read it there, so it limits nothing.
+- *AWS WAF rate rules.* At least $6 a month, and they cannot count questions per day or
+  leave out cached answers.
+
+## 2026-12-15 · Cost tracking: one tag, one $30 budget, applied before anything runs
+
+**Chosen:** everything is tagged `project = production-rag`, with a $30 monthly budget
+filtered on that tag in `infra/bootstrap/`. $30 is about two weeks awake (~$60 a
+month) or a sleeping month (~$3) with plenty of room. Alerts at 50%, 80% and 100% of
+actual spend and at 100% of forecast.
+
+**Two costs the tag would have missed:**
+- *Fargate.* ECS bills the task and does not copy the service's tags to it by default.
+  `propagate_tags = "SERVICE"` does.
+- *Bedrock.* Calls have no resource to tag. AWS attributes them to the calling role's
+  tags, shown separately as `iamPrincipal/project`, so they are outside this budget.
+
+**Instead of:**
+- *The budget in `infra/`.* It would be created by the same deploy that starts the
+  spending, and deleted with the stack.
+- *A budget for an always-on month (~$65).* It would not warn when the stack was left
+  awake by mistake, which is the likely way to overspend.
+
+## 2026-12-15 · Sleeping removes the load balancer, not just the tasks
+
+**Chosen:** one Terraform variable, `awake`. When false, the load balancer and the ECS
+service are deleted and the database is stopped. CloudFront stays in front with the
+demo page in S3, so the address never changes.
+
+**Evidence** (us-east-1 list prices, per month): awake about $56–62. With only the
+service scaled to zero and the database stopped, the load balancer ($16) and its two
+public addresses ($7) would still cost about $24. Removing them leaves about $3.
+
+**Instead of:**
+- *Scaling to zero from a script.* Terraform would see the change as drift and undo it
+  on the next deploy.
+- *Giving visitors the load balancer's address.* It changes on every wake, and HTTPS
+  on it needs a custom domain. CloudFront provides both a fixed address and HTTPS.
+- *A CloudFront private (VPC) origin.* It would save two addresses ($7) and hide the
+  load balancer, but it must be recreated on every wake. The load balancer accepts
+  traffic only from CloudFront's address ranges instead.
+
+**Watch:** traffic between CloudFront and the load balancer is plain HTTP. Questions
+about public filings are not sensitive; a custom domain with a certificate fixes it.
+RDS restarts a stopped instance after 7 days, so a daily schedule stops it again.
+
+## 2026-12-15 · Database password: write-only, injected as `PGPASSWORD`
+
+**Chosen:** Terraform generates the password with an ephemeral resource and passes it
+through write-only arguments, so it exists only in Secrets Manager, not in the state
+or the plan. ECS injects it as `PGPASSWORD`, with `DATABASE_URL=postgresql://`; libpq
+fills in the rest. Checked with psycopg, the async pool and SQLAlchemy (as Alembic uses
+it) and a password containing `@`, `/` and `:`.
+
+**Instead of:**
+- *RDS-managed password.* RDS rotates it every 7 days, and ECS reads secrets only when
+  a task starts, so the API would lose the database until a restart.
+- *A full connection string as the secret.* Needs URL-escaping and a copy of the host,
+  and puts the password anywhere the URL is printed.
+
+**Migrations run in a container that must finish before the API starts.** The API's
+connection pool registers the `vector` type and fails on a database without it.
+
 ## 2026-12-15 · Bootstrap stack: ECR included, exact OIDC subject, bounded deploy role
 
 **Chosen:** `infra/bootstrap/` holds what a deploy needs before it can run: the state
@@ -25,7 +108,7 @@ bucket, the ECR repository and the deploy role. An administrator applies it by h
   ECS service needs an image that exists, so the first deploy could not finish.
 - *AdministratorAccess on the deploy role.* Simpler, but a leaked token would own the
   account. EC2, ECS, ELB and RDS are still allowed service-wide within us-east-1,
-  with starting EC2 instances denied.
+  with starting EC2 instances denied, and CloudFront is allowed account-wide.
 - *A wildcard subject (`repo:kc3*/production-rag*:*`).* Accepts both formats, and also
   any branch, pull request or similarly named repository.
 

@@ -3,11 +3,12 @@
 import json
 import os
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
-from rag_app.api.main import RateLimiter, create_app
+from rag_app.api.main import RateLimiter, create_app, seconds_to_midnight
 from rag_app.api.store import cache_key, estimate_cost
 from rag_app.generation.chain import RagPipeline
 from rag_app.generation.prompts import NOT_FOUND
@@ -51,6 +52,7 @@ async def search(question, k, filters):
 class MemoryStore:
     def __init__(self):
         self.cache_rows, self.logs, self.feedbacks = {}, {}, {}
+        self.questions = 0
 
     async def ping(self):
         pass
@@ -60,6 +62,12 @@ class MemoryStore:
 
     async def cache(self, key, profile, answer):
         self.cache_rows[(key, profile)] = json.loads(json.dumps(answer, default=list))
+
+    async def claim_question(self, limit):
+        if self.questions >= limit:
+            return False
+        self.questions += 1
+        return True
 
     async def log(self, request_id, profile, answer, cost):
         self.logs[request_id] = {"answer": answer, "cost": cost, "profile": profile}
@@ -255,6 +263,81 @@ def test_rate_limiter_window_resets():
     assert rl.check("k", now=180.0) is None
 
 
+def test_rate_limiter_forgets_old_visitors():
+    rl = RateLimiter(1)
+    for i in range(100):
+        rl.check(f"visitor-{i}", now=120.0)
+    rl.check("k", now=180.0)
+    assert rl.counts == {"k": 1}
+
+
+def open_client(store, **kwargs):
+    return TestClient(
+        create_app(RagPipeline(search, FakeLLM()), store, api_keys=set(), **kwargs)
+    )
+
+
+def ask(client, question=Q, path="/v1/ask", **headers):
+    return client.post(path, json={"question": question}, headers=headers)
+
+
+def test_open_api_limits_each_visitor_by_proxy_header():
+    with open_client(
+        MemoryStore(), rate_limit=1, client_ip_header="CloudFront-Viewer-Address"
+    ) as client:
+
+        def status(address):
+            return ask(client, **{"CloudFront-Viewer-Address": address}).status_code
+
+        assert status("198.51.100.10:46532") == 200
+        assert status("198.51.100.10:50000") == 429  # same visitor, another port
+        assert status("198.51.100.11:46532") == 200
+        assert status("2001:db8:1:2::a:46532") == 200
+        assert status("[2001:db8:1:2::b]:46532") == 429  # same /64
+        assert status("2001:db8:1:3::a:46532") == 200
+        assert status("garbage") == 200  # falls back to the connection's address
+        assert status("more garbage") == 429
+
+
+def test_open_api_ignores_unchecked_keys_and_untrusted_headers():
+    with open_client(MemoryStore(), rate_limit=1) as client:
+        assert ask(client, **{"X-API-Key": "a"}).status_code == 200
+        assert ask(client, **{"X-API-Key": "b"}).status_code == 429
+        spoofed = {"CloudFront-Viewer-Address": "198.51.100.10:1"}
+        assert ask(client, **spoofed).status_code == 429
+
+
+@pytest.mark.parametrize("path", ["/v1/ask", "/v1/ask/stream"])
+def test_daily_limit_covers_everyone_but_not_cached_answers(path):
+    store = MemoryStore()
+    with open_client(store, rate_limit=1000, daily_limit=2) as client:
+        assert ask(client, "How many people did Microsoft employ?").status_code == 200
+        assert ask(client, "How many staff did Microsoft have?").status_code == 200
+        r = ask(client, "What was the Microsoft headcount?", path)
+        assert r.status_code == 429 and "daily question limit" in r.json()["detail"]
+        assert 0 < int(r.headers["Retry-After"]) <= 86_400
+        # An answer from the cache costs nothing, so it still works at the limit.
+        assert ask(client, "How many people did Microsoft employ?", path).is_success
+        assert store.questions == 2
+
+
+@pytest.mark.parametrize("path", ["/v1/ask", "/v1/ask/stream"])
+def test_daily_limit_fails_closed(path):
+    store = MemoryStore()
+
+    async def down(limit):
+        raise OSError("db gone")
+
+    store.claim_question = down
+    with open_client(store, rate_limit=1000, daily_limit=2) as client:
+        assert ask(client, path=path).status_code == 503
+
+
+def test_seconds_to_midnight():
+    assert seconds_to_midnight(datetime(2026, 12, 31, 23, 59, 30, tzinfo=UTC)) == 30
+    assert seconds_to_midnight(datetime(2026, 12, 31, tzinfo=UTC)) == 86_400
+
+
 def test_cache_key_and_cost():
     f = {"tickers": ("MSFT",), "fiscal_years": None}
     assert cache_key("Azure growth?", f) == cache_key("  azure   GROWTH ", f)
@@ -314,3 +397,21 @@ def test_store_round_trip():
     chunk_ids, stage_ms, tokens_in, cost, refused, fb = asyncio.run(run())
     assert chunk_ids == [11] and stage_ms == answer["timings_ms"] and tokens_in == 1000
     assert float(cost) == 0.00125 and refused is False and fb == 1
+
+
+@pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
+def test_daily_limit_holds_under_concurrency():
+    import asyncio
+
+    from psycopg_pool import AsyncConnectionPool
+
+    from rag_app.api.store import Store
+
+    async def run():
+        async with AsyncConnectionPool(URL, min_size=1, max_size=8) as pool:
+            async with pool.connection() as conn:
+                await conn.execute("TRUNCATE daily_usage")
+            store = Store(pool)
+            return await asyncio.gather(*(store.claim_question(10) for _ in range(50)))
+
+    assert sum(asyncio.run(run())) == 10
