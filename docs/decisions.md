@@ -4,6 +4,24 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-16 · Filing checksums leave out the script tag SEC.gov adds
+
+**Found:** the first ingest on AWS refused all 30 filings because their checksums had
+changed. The filings had not. SEC.gov's web server adds a `<script>` tag just before
+`</body>` on every page, and the tag's address changes every few days. The manifest had
+locked the tag along with the filing; even the local copies hold two versions of it
+(27 and 3 files).
+
+**Chosen:** remove that tag before hashing and storing, and lock the checksums of the
+filings without it. Each new checksum was computed from a local copy that still matched
+the old one, so the corpus is the same. Copies stored with the tag still verify.
+
+**Instead of:**
+- *Skipping the checksum, or locking the new bytes.* The first loses the protection; the
+  second breaks again within days.
+- *Removing every script tag.* Only this tag, in this place, is ignored, so any other
+  change to a filing is still an error.
+
 ## 2026-12-16 · Deploy: one manual job on an ARM runner
 
 **Chosen:** one workflow builds the image, applies `infra/`, publishes the page and

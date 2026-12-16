@@ -12,7 +12,9 @@ Environment:
 
 Idempotent: a filing whose stored bytes already match the manifest checksum is
 not downloaded again. The manifest's sha256 is filled in on first download, and
-a later mismatch is an error, never a silent overwrite.
+a later mismatch is an error, never a silent overwrite. Checksums cover the filing
+without the script tag that SEC.gov's web server adds to every page (see
+`strip_injected_script`).
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -210,6 +213,22 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+INJECTED_SCRIPT = re.compile(
+    rb'<script type="text/javascript"\s+src="/[^"<>]*"></script>(?=</body>\s*</html>\s*\Z)',
+    re.IGNORECASE,
+)
+
+
+def strip_injected_script(body: bytes) -> bytes:
+    """The filing without the script tag SEC.gov's web server adds before </body>.
+
+    The tag's address changes every few days, so with it the same filing never has the
+    same checksum for long. Only a tag in exactly that place and form is removed;
+    any other difference still fails the checksum.
+    """
+    return INJECTED_SCRIPT.sub(b"", body)
+
+
 def validate(filing: Filing, body: bytes) -> None:
     if len(body) < MIN_BYTES:
         raise IngestError(f"{filing.label}: only {len(body):,} bytes; not a full 10-K")
@@ -222,10 +241,14 @@ def fetch_filing(
 ) -> tuple[str, bool]:
     """Ensure the filing is in the store. Returns (sha256, downloaded)."""
     existing = store.read(filing.key)
-    if existing is not None and filing.sha256 and sha256(existing) == filing.sha256:
+    if (
+        existing is not None
+        and filing.sha256
+        and sha256(strip_injected_script(existing)) == filing.sha256
+    ):
         return filing.sha256, False
 
-    body = get(filing.url)
+    body = strip_injected_script(get(filing.url))
     validate(filing, body)
     digest = sha256(body)
     if filing.sha256 and digest != filing.sha256:
