@@ -120,6 +120,8 @@ def test_ask_answers_logs_and_caches(env):
     assert body["text"] == "Microsoft employed approximately 228,000 people [1]."
     assert body["cited"] == [1] and body["passages"][0]["chunk_id"] == 11
     assert "contexts" not in body
+    quote = "we employed approximately 228,000 people on a full-time basis"
+    assert body["passages"][0]["excerpts"][0]["quote"] == quote
     rid = uuid.UUID(body["request_id"])
     assert r.headers["X-Request-ID"] == str(rid)
     assert store.logs[rid]["cost"] == pytest.approx((1000 * 1 + 50 * 5) / 1e6 + 0.002)
@@ -129,6 +131,7 @@ def test_ask_answers_logs_and_caches(env):
         json={"question": "  how many people did microsoft employ in FISCAL 2025 "},
     ).json()
     assert again["cached"] is True and again["text"] == body["text"]
+    assert again["passages"] == body["passages"]
     assert llm.calls == 1 and len(store.logs) == 2
     assert store.logs[uuid.UUID(again["request_id"])]["cost"] == 0.0
 

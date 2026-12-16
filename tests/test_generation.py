@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from rag_app.generation import chain as C
-from rag_app.generation.citations import _markers, strip_invalid, validate
+from rag_app.generation.citations import cited_numbers, strip_invalid, validate
 from rag_app.generation.prompts import NOT_FOUND, format_passages
 from rag_app.providers import llm as L
 from rag_app.providers.llm import Completion
@@ -27,7 +27,17 @@ def hit(cid, text, ticker="MSFT", year=2025):
 
 
 def test_markers_parse_every_style():
-    assert _markers("a [1][3] b [2-4] c [1, 6] d [2–3]") == [1, 3, 2, 3, 4, 1, 6, 2, 3]
+    assert cited_numbers("a [1][3] b [2-4] c [1, 6] d [2–3]") == [
+        1,
+        3,
+        2,
+        3,
+        4,
+        1,
+        6,
+        2,
+        3,
+    ]
 
 
 def test_validate_grounded_answer_is_ok():

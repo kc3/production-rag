@@ -4,6 +4,31 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-16 · Show the sentence behind each citation, picked by rules
+
+**Chosen:** each cited passage comes back with the one sentence or table row that best
+matches the claim citing it, copied from the filing. The page highlights it, and the
+link opens SEC.gov at that sentence, highlighted by the browser (a text fragment).
+`generation/excerpts.py` scores every sentence and row by shared figures first, then
+words, against the part of the answer in front of the marker.
+
+**Evidence:**
+- On the golden set's 54 labelled evidence quotes, given the passage that contains the
+  quote, it picks the labelled sentence 53 times; a random sentence, 4 times. The miss
+  (msft-005) picks another sentence about the same share repurchases. All 54 are
+  sentences, so table rows are not measured.
+- The links found and highlighted 21 of 22 sentences in saved copies of 11 filings in
+  Chrome. The miss had a space before its full stop; trailing punctuation is now left out.
+
+**Instead of:**
+- *Asking the model to quote its evidence.* More output tokens on every answer, and the
+  quote would need checking against the passage.
+- *Returning the whole passage.* ~800 tokens each; the reader still has to search it.
+
+**Watch:** an excerpt shows where to look, not that the claim is right. If the excerpt
+lacks the claim's figure, the passage may lack it too, which is worth noticing.
+Table rows have no highlighting link, because their cells do not read as one text.
+
 ## 2026-12-16 · Demo page: static files, with recorded answers while asleep
 
 **Chosen:** plain HTML, CSS and JavaScript in `site/`, with no framework or build step,
