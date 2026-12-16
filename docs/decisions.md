@@ -4,6 +4,43 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-15 · Keep v1 chunk headers; header v2 and contextual retrieval not adopted
+
+**Test:** three variants of the same chunks (identical boundaries, 3,685 chunks),
+each re-embedded with Titan V2 and run through the current pipeline (row 5:
+hybrid, extracted filters, per entity, Cohere rerank) on the 40 answerable questions.
+
+| Chunk text | hit@6 | MRR@20 | Evidence recall@6 | Questions ranked lower / higher than v1 |
+| --- | --- | --- | --- | --- |
+| No header line (`section-800-nohdr`) | 1.00 | 0.83 | 0.97 | 7 / 2 |
+| **v1 header** (`MSFT · FY2025 · Item 7 MD&A · heading`, current) | **1.00** | **0.88** | **0.97** | — |
+| v2 header (`Microsoft (MSFT) · fiscal year 2025, ended June 30, 2025 · ...`) | 1.00 | 0.86 | 0.99 | 3 / 1 |
+| v1 header + LLM context (`section-800-ctx`) | 1.00 | 0.85 | 0.99 | 3 / 0 |
+
+- **Headers still earn their place** after filters and reranking: without them,
+  7 questions rank their evidence lower (msft-008 and meta-004 from 1 to 3).
+- **v2 and context fix the same one question.** Both recover googl-002's FY2024
+  passage (evidence recall 0.5 → 1.0), the last cross-year miss. Both also push
+  nvda-001, amzn-002 and cmp-002 from rank 1 or 2 down one or two places. On 40
+  questions that is a wash, and MRR is lower.
+- **Contextual retrieval cost ~$10** (3,685 Claude Haiku 4.5 calls with prompt
+  caching, a ~16k-token window of the section per call) and needs an LLM call for
+  every chunk on every re-ingest. Contexts were sensible ("This chunk from
+  Apple's fiscal 2023 Form 10-K Item 7 ... fiscal year 2023 contained 53 weeks").
+  The extra text adds little that the header, the filters and the reranker do not
+  already supply for this corpus, where every chunk's company, year and Item are
+  known from metadata.
+
+**Chosen:** keep `section-800` (v1 headers). Both variants stay as chunker options
+(`--header v2`, `--context`) and ablation rows (`5-h2`, `5-ctx`). Revisit
+contextual retrieval if the corpus grows to documents whose chunks lack this
+metadata, or if a larger golden set shows a consistent recall gain.
+
+**Latency in the ablation table:** the optional rows ran straight after row 5 and
+were throttled (40–58 Cohere retries each against 15 for row 5), so their 2.2–2.5 s
+p50 says nothing about the variants. The table now shows a rerank-retries column,
+and `ablation.py run` pauses 60 s between reranking configs by default.
+
 ## 2026-12-15 · Gate proven with top-k = 1; answer rate added to the gate
 
 **Test:** a branch that sets `TOP_K = 1` (one passage to the LLM instead of 6),

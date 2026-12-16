@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -190,12 +191,18 @@ def selected(only: Sequence[str] | None, extra: Sequence[str]) -> list[Config]:
     return [c for c in CONFIGS if not c.optional or c.key in extra]
 
 
-def run(configs: Sequence[Config], dataset: str, record: bool) -> str:
+def run(configs: Sequence[Config], dataset: str, record: bool, pause: float = 0) -> str:
     M = _metrics_module()
     group = str(uuid.uuid4())
     OUT_DIR.mkdir(exist_ok=True)
     failed = []
+    reranked_before = False
     for c in configs:
+        reranks = "--rerank" in c.flags
+        if pause and reranks and reranked_before:  # let the per-minute quota recover
+            print(f"[{c.key}] pausing {pause:.0f} s", file=sys.stderr)
+            time.sleep(pause)
+        reranked_before = reranked_before or reranks
         print(f"[{c.key}] {c.label}", file=sys.stderr)
         argv = [*c.flags, "--dataset", dataset, "--out", str(OUT_DIR / f"{c.key}.json")]
         if record:
@@ -258,6 +265,12 @@ def _latency(m: dict[str, Any]) -> str:
     return f"{lat['p50']:,} / {lat['p95']:,}" if lat else "—"
 
 
+def _retries(m: dict[str, Any]) -> str:
+    """Throttled rerank attempts: a row with many of them has inflated latency."""
+    r = (m.get("rerank_call_ms") or {}).get("retries")
+    return "—" if r is None else str(r)
+
+
 def render(runs: Sequence[dict[str, Any]]) -> str:
     order = {c.key: i for i, c in enumerate(CONFIGS)}
     runs = sorted(runs, key=lambda r: order.get(r["config"].get("ablation"), 99))
@@ -273,8 +286,11 @@ def render(runs: Sequence[dict[str, Any]]) -> str:
     lines = [
         caption,
         "",
-        "| # | Setup | hit@6 | MRR@20 | Evidence recall@6 | Latency p50 / p95 (ms) |",
-        "| --- | --- | --- | --- | --- | --- |",
+        (
+            "| # | Setup | hit@6 | MRR@20 | Evidence recall@6 "
+            "| Latency p50 / p95 (ms) | Rerank retries |"
+        ),
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for r in runs:
         key = r["config"].get("ablation", "?")
@@ -290,8 +306,13 @@ def render(runs: Sequence[dict[str, Any]]) -> str:
         lines.append(
             f"| {num} | {label} | {_fmt(m.get('hit@6'), current)} | "
             f"{_fmt(m.get('mrr@20'), current)} | {_fmt(m.get('evidence_recall@6'), current)} | "
-            f"{_latency(m)} |"
+            f"{_latency(m)} | {_retries(m)} |"
         )
+    note = (
+        "Rerank retries are Bedrock throttling: a row with many was slowed by quota "
+        "use, so its latency is not comparable with the others."
+    )
+    lines += ["", note]
     return "\n".join(lines)
 
 
@@ -320,6 +341,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     r.add_argument(
         "--no-record", action="store_true", help="Write eval/ablation/*.json only"
     )
+    r.add_argument(
+        "--pause",
+        type=float,
+        default=60,
+        help="Seconds to wait between reranking configs, so throttling from one row "
+        "does not slow the next (0 to disable)",
+    )
     t = sub.add_parser("table", help="Rewrite the README table from eval_runs")
     t.add_argument("--group", help="run_group id; default the latest")
     t.add_argument(
@@ -334,7 +362,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.cmd == "run":
         configs = selected(args.only, args.extra)
-        group = run(configs, args.dataset, record=not args.no_record)
+        group = run(configs, args.dataset, record=not args.no_record, pause=args.pause)
         if args.no_record:
             return 0
         if args.only:  # a partial run would drop rows from the table

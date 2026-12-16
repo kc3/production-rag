@@ -240,3 +240,4 @@ eval/retrieval*.detail.jsonl
 eval/ablation/
 eval/regression*.md
 data/context-cache/
+PR-*.md
