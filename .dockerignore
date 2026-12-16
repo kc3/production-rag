@@ -1,0 +1,11 @@
+# Allow-list: only what the Dockerfile copies is sent to the builder, so .env,
+# .git, .venv and the downloaded filings never enter the build context.
+*
+!pyproject.toml
+!uv.lock
+!data/corpus.yaml
+!migrations
+!src
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
