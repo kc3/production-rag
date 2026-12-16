@@ -4,12 +4,78 @@ Terraform for one AWS account, in two stacks that share a state bucket.
 
 | Stack | Holds | Applied by |
 | --- | --- | --- |
-| `bootstrap/` | State bucket, ECR repository, deploy role and its permissions boundary | An administrator, by hand, rarely |
-| `.` (this folder) | Network, load balancer, ECS service, database, secrets, budget | `.github/workflows/deploy.yml`, as the deploy role |
+| `bootstrap/` | State bucket, ECR repository, monthly budget, deploy role and its permissions boundary | An administrator, by hand, rarely |
+| `.` (this folder) | Network, load balancer, ECS service, database, secrets | `.github/workflows/deploy.yml`, as the deploy role |
 
 The split exists because a deploy needs the state bucket, the role and the image
 repository before it can run, and because the deploy role must not be able to
 change its own permissions.
+
+## Application stack
+
+```mermaid
+flowchart LR
+  V[Visitor] -->|HTTPS| CF[CloudFront]
+  CF -->|page| S3S[(S3: site)]
+  CF -->|/v1/*, /readyz| ALB[Load balancer]
+  subgraph VPC
+    ALB --> T[Fargate task<br/>migrate, then api]
+    T --> DB[(RDS Postgres<br/>pgvector)]
+  end
+  T --> BR[Bedrock]
+  T --> S3R[(S3: raw filings)]
+  SM[Secrets Manager] -.->|password| T
+  EB[Scheduler] -.->|keeps stopped<br/>while asleep| DB
+```
+
+| File | Holds |
+| --- | --- |
+| `network.tf` | VPC, public and private subnets, security groups |
+| `database.tf` | Password, Postgres 17, its sleep state and schedule |
+| `service.tf` | Task definition, load balancer, ECS service, logs |
+| `cdn.tf` | CloudFront: one HTTPS address for the page and the API |
+| `storage.tf` | Buckets for raw filings and the demo page |
+| `iam.tf` | Roles for starting tasks, running the app and the schedule |
+
+### Sleep and wake
+
+`awake = false` deletes the load balancer and the service and stops the database. The
+URL, the page, the data and the index stay.
+
+| | Awake | Asleep |
+| --- | --- | --- |
+| Fargate, 0.5 vCPU and 1 GB, ARM | $14 | — |
+| Load balancer | $16–22 | — |
+| Public IPv4 addresses (3) | $11 | — |
+| RDS `db.t4g.micro` | $12 | — |
+| Database storage, secret, images, logs | $3 | $3 |
+| **Approximate total per month** | **$56–62** | **$3** |
+
+Prices are for us-east-1 and exclude Bedrock, about $0.0035 per uncached question.
+
+### Tracking cost
+
+Every resource in both stacks is tagged `project = production-rag`, and the service
+passes the tag on to its tasks. One-off tasks need `--propagate-tags TASK_DEFINITION`.
+`project` must be active as a cost allocation tag in the account.
+
+| What | Where to see it |
+| --- | --- |
+| Infrastructure | Cost Explorer, tag `project` |
+| Bedrock | Cost Explorer, tag `iamPrincipal/project`: the tag on the role that calls the models. It can be activated only after the first call |
+| Cost of one question | `cost_usd` in `query_log`, an estimate from token counts |
+
+The budget `production-rag-monthly` covers the infrastructure row: $30, with emails at
+50%, 80% and 100% of actual spend and at 100% of forecast spend.
+
+### Checking a change
+
+Needs Terraform 1.11 or later. This only plans:
+
+```bash
+terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET"
+terraform -chdir=infra plan -var image_tag=$(git rev-parse HEAD)
+```
 
 ## Access
 
@@ -30,7 +96,7 @@ and carry the `production-rag-app-boundary` permissions boundary.
 
 ## Bootstrap
 
-Needs Terraform 1.10 or later and administrator credentials in the environment.
+Needs Terraform 1.11 or later and administrator credentials in the environment.
 
 ```bash
 export AWS_PROFILE=rag-admin AWS_REGION=us-east-1
@@ -40,6 +106,7 @@ STATE_BUCKET=production-rag-tfstate-$ACCOUNT_ID
 aws s3api create-bucket --bucket $STATE_BUCKET
 terraform -chdir=infra/bootstrap init -backend-config="bucket=$STATE_BUCKET"
 terraform -chdir=infra/bootstrap import aws_s3_bucket.state $STATE_BUCKET
+echo 'alert_email = "you@example.com"' > infra/bootstrap/terraform.tfvars
 terraform -chdir=infra/bootstrap apply
 terraform -chdir=infra/bootstrap output -raw deploy_role_arn | gh secret set AWS_ROLE_ARN --env prod
 ```

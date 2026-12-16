@@ -24,6 +24,7 @@ TABLES = {
     "query_log",
     "answer_cache",
     "eval_runs",
+    "daily_usage",
 }
 
 
@@ -55,7 +56,7 @@ def test_upgrade_downgrade_upgrade():
 
     alembic("upgrade", "head")
     assert tables() == TABLES
-    assert "0001 (head)" in alembic("current")
+    assert "0002 (head)" in alembic("current")
 
     alembic("downgrade", "base")
     assert tables() == set()

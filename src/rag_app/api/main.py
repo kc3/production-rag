@@ -9,9 +9,15 @@
     GET  /readyz          readiness: the database answers; used by the ALB and the deploy smoke test
 
 Auth: when RAG_API_KEYS (comma-separated) is set, /v1 routes need an X-API-Key
-header with one of them; unset means open, for local work. Each key may make
-RAG_RATE_LIMIT requests per minute (default 30), counted in this process: one
-Fargate task in Phase 1, so a shared store is not needed yet.
+header with one of them; unset means open, for local work and the public demo.
+
+Limits, each answered with 429 and Retry-After:
+    RAG_RATE_LIMIT        requests per minute (default 30) per API key, or per visitor
+                          when open. Counted in this process, which is enough for one task.
+    RAG_DAILY_LIMIT       questions per UTC day for everyone together (default: no limit).
+                          Counted in Postgres. Answers from the cache are free and not counted.
+    RAG_CLIENT_IP_HEADER  header with the visitor's "address:port", for a server behind a
+                          proxy. Set it only if the proxy overwrites what clients send.
 
 Every response carries X-Request-ID (a valid incoming one is kept). The same ID
 keys the query_log row, tags the trace and appears on every log line.
@@ -28,6 +34,7 @@ Stream events, in order:
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -35,6 +42,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
@@ -83,23 +91,52 @@ def _rerank_calls(filters: dict[str, Any]) -> int:
     return max(1, len(split_entities(f)))
 
 
+def visitor(request: Request, header: str | None) -> str:
+    """Who to count a request against when there are no API keys: the client address.
+
+    IPv6 clients are counted per /64, the block a single connection usually gets, so
+    that switching addresses within it does not reset the limit.
+    """
+    host = request.client.host if request.client else "anon"
+    value = request.headers.get(header, "") if header else ""
+    try:
+        ip = ipaddress.ip_address(
+            value.rpartition(":")[0].strip("[]") if value else host
+        )
+    except ValueError:
+        return host
+    if ip.version == 6:
+        return str(ipaddress.ip_network((ip, 64), strict=False))
+    return str(ip)
+
+
+def seconds_to_midnight(now: datetime | None = None) -> int:
+    """Until the daily limit resets, at 00:00 UTC."""
+    now = now or datetime.now(UTC)
+    midnight = (now + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return max(1, int((midnight - now).total_seconds()))
+
+
 class RateLimiter:
     """Fixed one-minute window per key. In-process: fine for one task, not for many."""
 
     def __init__(self, per_minute: int) -> None:
         self.per_minute = per_minute
-        self.windows: dict[str, tuple[int, int]] = {}
+        self.window = -1
+        self.counts: dict[str, int] = {}
 
     def check(self, key: str, now: float | None = None) -> int | None:
         """None if allowed; otherwise seconds until the window resets."""
         now = time.time() if now is None else now
         window = int(now // 60)
-        start, count = self.windows.get(key, (window, 0))
-        if start != window:
-            start, count = window, 0
+        if window != self.window:  # also forgets every visitor of the last minute
+            self.window, self.counts = window, {}
+        count = self.counts.get(key, 0)
         if count >= self.per_minute:
             return 60 - int(now % 60)
-        self.windows[key] = (start, count + 1)
+        self.counts[key] = count + 1
         return None
 
 
@@ -108,6 +145,8 @@ def create_app(
     store: Any = None,
     api_keys: set[str] | None = None,
     rate_limit: int | None = None,
+    daily_limit: int | None = None,
+    client_ip_header: str | None = None,
 ) -> FastAPI:
     """Builds the production stack on startup unless a pipeline and store are passed (tests)."""
     setup_logging()
@@ -119,6 +158,8 @@ def create_app(
             if k.strip()
         }
     limiter = RateLimiter(rate_limit or int(os.environ.get("RAG_RATE_LIMIT", "30")))
+    per_day = daily_limit or int(os.environ.get("RAG_DAILY_LIMIT") or 0)
+    ip_header = client_ip_header or os.environ.get("RAG_CLIENT_IP_HEADER")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -141,7 +182,10 @@ def create_app(
             extra={"profile": app.state.pipeline.profile, "auth": bool(api_keys)},
         )
         if not api_keys:
-            log.warning("RAG_API_KEYS is not set: /v1 routes are open")
+            log.warning(
+                "RAG_API_KEYS is not set: /v1 routes are open",
+                extra={"daily_limit": per_day or None},
+            )
         yield
         if pool is not None:
             await pool.close()
@@ -153,7 +197,8 @@ def create_app(
         key = request.headers.get("x-api-key", "")
         if api_keys and not any(hmac.compare_digest(key, k) for k in api_keys):
             raise HTTPException(401, "missing or invalid X-API-Key")
-        wait = limiter.check(key or (request.client.host if request.client else "anon"))
+        # An unchecked key must not count: a new one per request would avoid the limit.
+        wait = limiter.check(key if api_keys else visitor(request, ip_header))
         if wait is not None:
             raise HTTPException(
                 429, "rate limit exceeded", headers={"Retry-After": str(wait)}
@@ -175,6 +220,25 @@ def create_app(
                 hit = None
             set_attrs(s, **{"rag.cache_hit": hit is not None})
             return hit
+
+    async def claim(request: Request) -> None:
+        """Count a question that will reach the models, or refuse it. Counted before the
+        work, so parallel requests cannot overshoot. If the count fails, so does the
+        request: an unavailable database must not lift the limit."""
+        if not per_day:
+            return
+        try:
+            allowed = await request.app.state.store.claim_question(per_day)
+        except Exception as exc:
+            log.exception("daily limit check failed")
+            raise HTTPException(503, "database unavailable") from exc
+        if not allowed:
+            log.warning("daily limit reached", extra={"daily_limit": per_day})
+            raise HTTPException(
+                429,
+                "daily question limit reached; resets at 00:00 UTC",
+                headers={"Retry-After": str(seconds_to_midnight())},
+            )
 
     async def record(
         request: Request, rid: uuid.UUID, answer: dict[str, Any], key: str, cached: bool
@@ -246,6 +310,7 @@ def create_app(
             answer = from_cache(hit, body.question, t0)
             await record(request, rid, answer, key, cached=True)
             return {"request_id": str(rid), "cached": True, **public(answer)}
+        await claim(request)
         try:
             answer = (await request.app.state.pipeline.answer(body.question)).to_dict()
         except Exception as exc:  # Bedrock, database, ...
@@ -261,13 +326,16 @@ def create_app(
         rid = request_id(request)
         key = key_for(body.question)
         state = request.app.state
+        # Before the stream starts, while a refusal can still be a plain 429.
+        t0 = time.perf_counter()
+        hit = await lookup(request, key)
+        if hit is None:
+            await claim(request)
 
         def sse(event: str, data: Any) -> str:
             return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
         async def events() -> AsyncIterator[str]:
-            t0 = time.perf_counter()
-            hit = await lookup(request, key)
             yield sse(
                 "meta",
                 {

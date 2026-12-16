@@ -32,3 +32,16 @@ variable "github_environment" {
   type        = string
   default     = "prod"
 }
+
+# No default, so the budget cannot be created without a recipient. Set it in
+# terraform.tfvars, which is git-ignored.
+variable "alert_email" {
+  description = "Recipient of the budget alerts."
+  type        = string
+}
+
+variable "monthly_budget_usd" {
+  description = "About two weeks awake, or a full month asleep with room to spare."
+  type        = number
+  default     = 30
+}

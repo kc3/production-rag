@@ -78,7 +78,7 @@ flowchart LR
 2. **Ingest** — `rag_app.ingest.edgar` downloads and verifies filings and registers them in `documents`; `rag_app.ingest.chunking` splits Items 1, 1A and 7 into ~800-token chunks; `rag_app.ingest.embed` stores one vector per chunk per embedding model.
 3. **Retrieval** — `rag_app.retrieval.filters` pulls tickers and fiscal years out of the question. `rag_app.retrieval.hybrid` runs dense search (pgvector) and keyword search (Postgres full text) concurrently and fuses them with RRF, once per (company, year) for comparison questions. `rag_app.retrieval.rerank` reorders each search's 20 candidates with Cohere Rerank 3.5, and the top 6 go to the model.
 4. **Generation** — `rag_app.generation.chain` refuses without an LLM call when nothing is retrieved (a year outside the corpus), otherwise asks Claude Haiku to answer from numbered passages with a citation per sentence, or to reply exactly "Not found in the filings." The answer is checked: citations must point at real passages, sentences with figures must be cited, and an answer with no valid citation is refused.
-5. **API** — `rag_app.api.main` (FastAPI): `/v1/ask` returns JSON, `/v1/ask/stream` streams sources first and then the answer as Server-Sent Events. Exact repeats come from `answer_cache`; every request is logged to `query_log` with per-stage timings, tokens and a cost estimate; `/v1/feedback` records thumbs up or down. API keys, a per-key rate limit, `/healthz` and `/readyz`.
+5. **API** — `rag_app.api.main` (FastAPI): `/v1/ask` returns JSON, `/v1/ask/stream` streams sources first and then the answer as Server-Sent Events. Exact repeats come from `answer_cache`; every request is logged to `query_log` with per-stage timings, tokens and a cost estimate; `/v1/feedback` records thumbs up or down. Optional API keys, a rate limit per key or visitor, a site-wide daily limit, `/healthz` and `/readyz`.
 6. **Telemetry** — `rag_app.telemetry`: an OpenTelemetry trace per request with a span per stage (GenAI conventions for the model call, time to first token when streaming), request IDs on every log line, JSON logs. The exporter is off until Project 3 points it at Langfuse.
 7. **Evaluation** — `eval/retrieval_metrics.py` (hit@6, MRR, evidence recall; free and deterministic) and `eval/run_ragas.py` (end-to-end, Claude Sonnet judge, plus refusal and citation checks). Runs are recorded in the `eval_runs` table.
 
@@ -122,7 +122,7 @@ src/rag_app/
   generation/            prompts.py, citations.py (checks), chain.py (abstain gate, answer, stream)
   api/                   main.py (FastAPI routes, auth, SSE), store.py (cache, query log)
   telemetry.py           OpenTelemetry spans, request IDs, JSON logs
-migrations/              Alembic, hand-written (0001_initial_schema.py)
+migrations/              Alembic, hand-written
 eval/                    dataset.jsonl (golden set), retrieval_metrics.py, run_ragas.py
 docs/decisions.md        Every decision with the numbers behind it, newest first
 scripts/                 lock_corpus.py, ollama-serve.sh

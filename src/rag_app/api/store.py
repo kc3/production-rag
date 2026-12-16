@@ -1,4 +1,5 @@
-"""The API's Postgres tables: answer_cache (exact repeats) and query_log (every request)."""
+"""The API's Postgres tables: answer_cache (exact repeats), query_log (every request) and
+daily_usage (questions sent to the models per day)."""
 
 from __future__ import annotations
 
@@ -70,6 +71,20 @@ class Store:
                 "ON CONFLICT (query_hash, profile) DO NOTHING",
                 (key, profile, answer["text"], Jsonb(answer)),
             )
+
+    async def claim_question(self, limit: int) -> bool:
+        """Add one to today's count (UTC) and return True, or False if it is at the limit.
+        One statement, so concurrent requests are counted one after the other."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                """INSERT INTO daily_usage AS d (day, questions)
+                   VALUES ((now() AT TIME ZONE 'utc')::date, 1)
+                   ON CONFLICT (day) DO UPDATE SET questions = d.questions + 1
+                                             WHERE d.questions < %s
+                   RETURNING questions""",
+                (limit,),
+            )
+            return await cur.fetchone() is not None
 
     async def log(
         self,
