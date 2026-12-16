@@ -83,84 +83,103 @@
     "recorded_on": "2026-12-16"
   },
   {
-    "question": "Which grew faster in 2025, AWS or Google Cloud?",
+    "question": "How fast did AWS grow in 2025?",
     "answer": {
-      "text": "Google Cloud grew faster in 2025. Google Cloud revenues increased 36% from 2024 to 2025 [2], while AWS sales increased 20% in 2025 compared to the prior year [1].",
+      "text": "AWS sales increased 20% in 2025, compared to the prior year [1]. This growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts [1]. In dollar terms, AWS sales were $107,556 million in 2024 and $128,725 million in 2025 [2].",
       "refused": false,
       "reason": null,
       "passages": [
         {
           "n": 1,
-          "item": "7",
-          "score": 0.37917203,
-          "ticker": "AMZN",
-          "heading": "Net Sales",
           "chunk_id": 358,
+          "ticker": "AMZN",
           "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Net Sales",
+          "score": 0.74385756,
           "excerpts": [
             {
               "before": "",
               "quote": "AWS sales increased 20% in 2025, compared to the prior year.",
               "after": "The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts."
-            }
-          ]
-        },
-        {
-          "n": 2,
-          "item": "7",
-          "score": 0.6932451,
-          "ticker": "GOOGL",
-          "heading": "Google Cloud",
-          "chunk_id": 1008,
-          "fiscal_year": 2025,
-          "excerpts": [
+            },
             {
-              "before": "",
-              "quote": "Google Cloud revenues increased $15.5 billion from 2024 to 2025, primarily driven by growth in Google Cloud Platform largely from infrastructure and platform services.",
+              "before": "AWS sales increased 20% in 2025, compared to the prior year.",
+              "quote": "The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts.",
               "after": ""
             }
           ]
         },
         {
-          "n": 3,
-          "item": "7",
-          "score": 0.23672834,
+          "n": 2,
+          "chunk_id": 357,
           "ticker": "AMZN",
-          "heading": "Operating Income",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Net Sales",
+          "score": 0.64128816,
+          "excerpts": [
+            {
+              "heading": [
+                [
+                  "Year Ended December 31,",
+                  "",
+                  ""
+                ],
+                [
+                  "",
+                  "2024",
+                  "2025"
+                ]
+              ],
+              "row": [
+                "AWS",
+                "107,556",
+                "128,725"
+              ]
+            }
+          ]
+        },
+        {
+          "n": 3,
           "chunk_id": 365,
-          "fiscal_year": 2025
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Operating Income",
+          "score": 0.55767727
         },
         {
           "n": 4,
+          "chunk_id": 364,
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
           "item": "7",
-          "score": 0.4135014,
-          "ticker": "GOOGL",
-          "heading": "Segment Profitability",
-          "chunk_id": 1016,
-          "fiscal_year": 2025
+          "heading": "General and Administrative",
+          "score": 0.41023695
         },
         {
           "n": 5,
-          "item": "7",
-          "score": 0.19415417,
+          "chunk_id": 373,
           "ticker": "AMZN",
-          "heading": "Net Sales",
-          "chunk_id": 357,
-          "fiscal_year": 2025
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Effect of Foreign Exchange Rates",
+          "score": 0.4071218
         },
         {
           "n": 6,
+          "chunk_id": 353,
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
           "item": "7",
-          "score": 0.4054258,
-          "ticker": "GOOGL",
-          "heading": "Executive Overview",
-          "chunk_id": 1002,
-          "fiscal_year": 2025
+          "heading": "Liquidity and Capital Resources",
+          "score": 0.30809703
         }
       ],
       "cited": [
-        2,
-        1
+        1,
+        2
       ]
     },
     "recorded_on": "2026-12-16"
