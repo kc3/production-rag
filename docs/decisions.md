@@ -4,6 +4,51 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-15 · Bootstrap stack: ECR included, exact OIDC subject, bounded deploy role
+
+**Chosen:** `infra/bootstrap/` holds what a deploy needs before it can run: the state
+bucket, the ECR repository and the deploy role. An administrator applies it by hand;
+`infra/` is applied by the deploy role.
+
+- **The trust policy matches one exact subject with GitHub's numeric IDs**
+  (`repo:kc3@3487529/production-rag@1451708407:environment:prod`). GitHub uses this
+  format for repositories created after 15 July 2026, and this one was created on
+  9 November. The name-only form would never match.
+- **Roles the deploy role creates must carry a permissions boundary** and be named
+  `production-rag-app-*`. It cannot edit itself or the boundary.
+- **GitHub's OIDC provider is looked up, not managed.** An account can hold only one
+  and other projects use it, so destroying this stack must not remove it.
+- **State locking uses S3** (`use_lockfile`), so there is no DynamoDB table.
+
+**Instead of:**
+- *ECR in `infra/`.* The deploy pushes an image before it applies `infra/`, and the
+  ECS service needs an image that exists, so the first deploy could not finish.
+- *AdministratorAccess on the deploy role.* Simpler, but a leaked token would own the
+  account. EC2, ECS, ELB and RDS are still allowed service-wide within us-east-1,
+  with starting EC2 instances denied.
+- *A wildcard subject (`repo:kc3*/production-rag*:*`).* Accepts both formats, and also
+  any branch, pull request or similarly named repository.
+
+## 2026-12-15 · Production image: runtime dependencies from the lockfile only
+
+**Chosen:** a two-stage `Dockerfile` that installs `uv.lock` without extras and runs
+as a non-root user. The image serves the API and runs migrations and ingest. The
+three LangChain packages moved to the `dev` extra: only `eval/run_ragas.py` and one
+test import them.
+
+**Evidence** (Linux arm64, installed packages and virtualenv size):
+
+| | Packages | Size |
+| --- | --- | --- |
+| Before: runtime + `dev` | 137 | 807 MB |
+| **Runtime only, locked** | **72** | **241 MB** |
+
+**Instead of:**
+- *One image for the API and evaluation.* Evals run from a checkout, locally and in
+  CI, so the service would carry Ragas, pytest and their dependencies for nothing.
+- *`pip install` from `pyproject.toml`.* Most dependencies there have no version, so
+  two builds of one commit could ship different code.
+
 ## 2026-12-15 · Keep v1 chunk headers; header v2 and contextual retrieval not adopted
 
 **Test:** three variants of the same chunks (identical boundaries, 3,685 chunks),

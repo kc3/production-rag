@@ -34,7 +34,8 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: us-east-1
+          mask-aws-account-id: true
       - uses: hashicorp/setup-terraform@v3
       - run: terraform -chdir=infra init && terraform -chdir=infra apply -auto-approve
