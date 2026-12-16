@@ -19,6 +19,8 @@ Limits, each answered with 429 and Retry-After:
     RAG_CLIENT_IP_HEADER  header with the visitor's "address:port", for a server behind a
                           proxy. Set it only if the proxy overwrites what clients send.
 
+RAG_SITE_DIR=site also serves the demo page at /, to work on it locally.
+
 Every response carries X-Request-ID (a valid incoming one is kept). The same ID
 keys the query_log row, tags the trace and appears on every log line.
 
@@ -47,6 +49,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rag_app.api.store import Store, cache_key, estimate_cost
@@ -396,6 +399,10 @@ def create_app(
         return Response(status_code=204)
 
     app.include_router(v1)
+
+    # Last, so every API route wins. In production CloudFront serves the page from S3.
+    if site := os.environ.get("RAG_SITE_DIR"):
+        app.mount("/", StaticFiles(directory=site, html=True), name="site")
     return app
 
 

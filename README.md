@@ -79,8 +79,9 @@ flowchart LR
 3. **Retrieval** — `rag_app.retrieval.filters` pulls tickers and fiscal years out of the question. `rag_app.retrieval.hybrid` runs dense search (pgvector) and keyword search (Postgres full text) concurrently and fuses them with RRF, once per (company, year) for comparison questions. `rag_app.retrieval.rerank` reorders each search's 20 candidates with Cohere Rerank 3.5, and the top 6 go to the model.
 4. **Generation** — `rag_app.generation.chain` refuses without an LLM call when nothing is retrieved (a year outside the corpus), otherwise asks Claude Haiku to answer from numbered passages with a citation per sentence, or to reply exactly "Not found in the filings." The answer is checked: citations must point at real passages, sentences with figures must be cited, and an answer with no valid citation is refused.
 5. **API** — `rag_app.api.main` (FastAPI): `/v1/ask` returns JSON, `/v1/ask/stream` streams sources first and then the answer as Server-Sent Events. Exact repeats come from `answer_cache`; every request is logged to `query_log` with per-stage timings, tokens and a cost estimate; `/v1/feedback` records thumbs up or down. Optional API keys, a rate limit per key or visitor, a site-wide daily limit, `/healthz` and `/readyz`.
-6. **Telemetry** — `rag_app.telemetry`: an OpenTelemetry trace per request with a span per stage (GenAI conventions for the model call, time to first token when streaming), request IDs on every log line, JSON logs. The exporter is off until Project 3 points it at Langfuse.
-7. **Evaluation** — `eval/retrieval_metrics.py` (hit@6, MRR, evidence recall; free and deterministic) and `eval/run_ragas.py` (end-to-end, Claude Sonnet judge, plus refusal and citation checks). Runs are recorded in the `eval_runs` table.
+6. **Demo page** — `site/`: asks through the streaming endpoint, links each citation to the filing on SEC.gov and marks which of the 30 filings were read and cited. While the API is asleep it shows answers recorded by `scripts/record_examples.py`.
+7. **Telemetry** — `rag_app.telemetry`: an OpenTelemetry trace per request with a span per stage (GenAI conventions for the model call, time to first token when streaming), request IDs on every log line, JSON logs. The exporter is off until Project 3 points it at Langfuse.
+8. **Evaluation** — `eval/retrieval_metrics.py` (hit@6, MRR, evidence recall; free and deterministic) and `eval/run_ragas.py` (end-to-end, Claude Sonnet judge, plus refusal and citation checks). Runs are recorded in the `eval_runs` table.
 
 ## Run it locally
 
@@ -102,8 +103,8 @@ uv run python -m rag_app.generation.chain "How did AWS sales growth in 2025 comp
 uv run python eval/retrieval_metrics.py --retriever hybrid --filters extracted --rerank bedrock:cohere.rerank-v3-5:0
 uv run pytest -q                          # set TEST_DATABASE_URL to a scratch DB for integration tests
 
-# The API (or: docker compose --profile api up --build)
-uv run --env-file .env uvicorn rag_app.api.main:app
+# The API with the demo page at http://localhost:8000 (API only: docker compose --profile api up --build)
+RAG_SITE_DIR=site uv run --env-file .env uvicorn rag_app.api.main:app
 curl -N -X POST localhost:8000/v1/ask/stream -H 'content-type: application/json' \
   -d '{"question":"How did Meta'\''s headcount change between 2024 and 2025?"}'
 ```
@@ -123,6 +124,7 @@ src/rag_app/
   api/                   main.py (FastAPI routes, auth, SSE), store.py (cache, query log)
   telemetry.py           OpenTelemetry spans, request IDs, JSON logs
 migrations/              Alembic, hand-written
+site/                    The demo page: plain HTML, CSS and JavaScript, no build step
 eval/                    dataset.jsonl (golden set), retrieval_metrics.py, run_ragas.py
 docs/decisions.md        Every decision with the numbers behind it, newest first
 scripts/                 lock_corpus.py, ollama-serve.sh
