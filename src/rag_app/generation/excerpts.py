@@ -93,8 +93,9 @@ def _align(cells: list[str]) -> list[str]:
     return cells
 
 
-def _units(passage: str) -> Iterator[tuple[str, dict[str, Any]]]:
-    """Every sentence and table row, as (text to compare, excerpt to show)."""
+def _units(passage: str) -> Iterator[tuple[str, dict[str, Any], bool]]:
+    """Every sentence and table row, as (text to compare, excerpt to show, whether it is a
+    sentence that follows the unit before it in the same paragraph)."""
     lead_in = ""
     for block in HEADER_RE.sub("", passage).split("\n\n"):
         block = block.strip()
@@ -106,7 +107,7 @@ def _units(passage: str) -> Iterator[tuple[str, dict[str, Any]]]:
             for row in rows:
                 if len([c for c in row if c]) > 1:
                     text = " ".join([lead_in, *heading[0], *row] if heading else row)
-                    yield text, {"heading": heading[:2], "row": row}
+                    yield text, {"heading": heading[:2], "row": row}, False
             continue
         sentences = [s.strip() for s in SENTENCE_RE.split(block) if s.strip()]
         for i, sentence in enumerate(sentences):
@@ -119,6 +120,7 @@ def _units(passage: str) -> Iterator[tuple[str, dict[str, Any]]]:
                     "quote": sentence.removeprefix("•").strip(),
                     "after": _head(after),
                 },
+                i > 0,
             )
         lead_in = block if len(block) < CONTEXT_CHARS else ""
 
@@ -136,15 +138,27 @@ def _tail(text: str) -> str:
 
 
 def find_excerpts(passage: str, claims: Sequence[str]) -> list[dict[str, Any]]:
-    """The best sentence or row for each claim, without repeats, in claim order."""
+    """The best sentence or row for each claim, without repeats, in claim order.
+    Sentences next to each other become one excerpt, or each would repeat the other."""
     units = list(_units(passage))
-    out: list[dict[str, Any]] = []
+    picked: list[int] = []
     for claim in claims:
-        if not units or len(out) == MAX_EXCERPTS:
+        if not units or len(picked) == MAX_EXCERPTS:
             break
-        _, best = max(units, key=lambda u: _score(claim, u[0]))
-        if best not in out:
-            out.append(best)
+        best = max(range(len(units)), key=lambda i: _score(claim, units[i][0]))
+        if best not in picked:
+            picked.append(best)
+    out: list[dict[str, Any]] = []
+    for i in picked:
+        if i - 1 in picked and units[i][2]:
+            continue  # shown with the sentence before it
+        excerpt = units[i][1]
+        while i + 1 in picked and units[i + 1][2]:
+            i += 1
+            following = units[i][1]
+            quote = f"{excerpt['quote']} {following['quote']}"
+            excerpt = {**excerpt, "quote": quote, "after": following["after"]}
+        out.append(excerpt)
     return out
 
 

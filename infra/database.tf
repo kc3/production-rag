@@ -65,9 +65,20 @@ resource "aws_db_instance" "main" {
 
 # --- Sleep -------------------------------------------------------------------
 
-resource "aws_rds_instance_state" "main" {
-  identifier = aws_db_instance.main.identifier
-  state      = var.awake ? "available" : "stopped"
+# Not aws_rds_instance_state: it waits for the database to be available before it
+# starts it, so it can stop a database but never start one (AWS provider 6.75).
+# Needs the AWS CLI and bash where Terraform runs.
+resource "terraform_data" "db_state" {
+  triggers_replace = [aws_db_instance.main.id, var.awake]
+
+  provisioner "local-exec" {
+    command = "bash ${path.module}/db_state.sh"
+    environment = {
+      AWS_REGION = var.region
+      DB         = aws_db_instance.main.identifier
+      WANT       = var.awake ? "available" : "stopped"
+    }
+  }
 }
 
 # RDS starts a stopped instance again after 7 days. While the stack sleeps, this

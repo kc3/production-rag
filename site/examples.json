@@ -100,12 +100,7 @@
           "excerpts": [
             {
               "before": "",
-              "quote": "AWS sales increased 20% in 2025, compared to the prior year.",
-              "after": "The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts."
-            },
-            {
-              "before": "AWS sales increased 20% in 2025, compared to the prior year.",
-              "quote": "The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts.",
+              "quote": "AWS sales increased 20% in 2025, compared to the prior year. The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts.",
               "after": ""
             }
           ]
