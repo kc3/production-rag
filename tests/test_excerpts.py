@@ -64,6 +64,17 @@ def test_two_claims_give_two_excerpts_without_repeats():
     assert len(find_excerpts(META, ["Headcount was 78,865", "Headcount rose 6%"])) == 1
 
 
+def test_neighbouring_picks_become_one_excerpt():
+    claims = [
+        "The rate would have decreased to 13%",
+        "It includes the One Big Beautiful Bill Act",
+    ]
+    [e] = find_excerpts(META, claims)
+    assert e["quote"].startswith("This includes the effects")
+    assert e["quote"].endswith("to 13%.") and e["quote"] in META
+    assert "Effective tax rate was 30%" in e["before"] and e["after"] == ""
+
+
 def test_only_cited_passages_get_excerpts_and_bad_input_is_harmless():
     passages = [{"n": 1}, {"n": 2}, {"n": 3}]
     out = add_excerpts(passages, [META, GOOGL], "Headcount was 78,865 [1]. See [3].")

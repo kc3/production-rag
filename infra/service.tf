@@ -164,7 +164,7 @@ resource "aws_ecs_service" "api" {
 
   depends_on = [
     aws_lb_listener.http,
-    aws_rds_instance_state.main,
+    terraform_data.db_state,
     aws_route_table_association.public,
     aws_vpc_security_group_egress_rule.api_to_anywhere,
     aws_vpc_security_group_ingress_rule.db_from_api,

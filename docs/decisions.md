@@ -4,6 +4,34 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-16 · Start and stop the database with a script, not `aws_rds_instance_state`
+
+**Found:** the first `make wake` failed with "unexpected state 'stopped'". Before changing
+anything, the provider's resource (6.75) waits for the database to be available. That
+works for stopping one, but a stopped database never becomes available, so it could not
+be started. Running it again gives the same error.
+
+**Chosen:** `infra/db_state.sh`, run by Terraform when `awake` changes. It reads the
+status, asks RDS to start or stop, and waits. It can be run again from any state.
+
+**Instead of:**
+- *Starting the database in the Makefile and the deploy workflow.* Two places to keep in
+  step, and `terraform apply` on its own would still fail.
+
+**Watch:** Terraform no longer notices a database started or stopped by hand. The daily
+schedule covers the costly case, a database running while the stack sleeps.
+
+## 2026-12-16 · Neighbouring excerpts are shown as one
+
+**Found:** when an answer cites two sentences that follow each other, each was shown with
+the other as its context, so the page printed the same text twice.
+
+**Chosen:** merge them into one excerpt with both sentences highlighted. The SEC.gov link
+then covers both; checked in Chrome on a saved copy of Amazon's FY2025 filing.
+
+**Instead of:**
+- *Dropping the context.* A single sentence often needs the one before it to make sense.
+
 ## 2026-12-16 · Filing checksums leave out the script tag SEC.gov adds
 
 **Found:** the first ingest on AWS refused all 30 filings because their checksums had

@@ -31,7 +31,7 @@ flowchart LR
 | File | Holds |
 | --- | --- |
 | `network.tf` | VPC, public and private subnets, security groups |
-| `database.tf` | Password, Postgres 17, its sleep state and schedule |
+| `database.tf`, `db_state.sh` | Password, Postgres 17, starting and stopping it, the sleep schedule |
 | `service.tf` | Task definition, load balancer, ECS service, logs |
 | `cdn.tf` | CloudFront: one HTTPS address for the page and the API |
 | `storage.tf` | Buckets for raw filings and the demo page |
@@ -89,7 +89,7 @@ The budget `production-rag-monthly` covers the infrastructure row: $30, with ema
 
 ### Checking a change
 
-Needs Terraform 1.11 or later. This only plans:
+Needs Terraform 1.11 or later, and the AWS CLI to apply. This only plans:
 
 ```bash
 terraform -chdir=infra init -backend-config="bucket=$STATE_BUCKET"
