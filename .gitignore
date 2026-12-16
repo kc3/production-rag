@@ -241,3 +241,10 @@ eval/ablation/
 eval/regression*.md
 data/context-cache/
 PR-*.md
+
+# Terraform: state lives in S3. .terraform.lock.hcl is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
