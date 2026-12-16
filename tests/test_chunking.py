@@ -112,6 +112,37 @@ def test_without_header_option():
     assert not any(c.text.startswith("MSFT ·") for c in chunks)
 
 
+def test_header_v2_names_company_and_fiscal_year_end():
+    from datetime import date
+
+    chunks = C.chunk_filing(
+        filing_html(), "MSFT", 2025, tok=TOK, header="v2", period_end=date(2025, 6, 30)
+    )
+    first = chunks[0].text.split("\n\n")[0]
+    assert first.startswith(
+        "Microsoft (MSFT) · fiscal year 2025, ended June 30, 2025 · Item 1"
+    )
+    with pytest.raises(ValueError, match="period_end"):
+        C.chunk_filing(filing_html(), "MSFT", 2025, tok=TOK, header="v2")
+
+
+def test_split_then_make_records_matches_chunk_filing_and_places_context():
+    raw, sections = C.split_filing(filing_html(), "MSFT", 2025, tok=TOK)
+    assert [r.item for r in raw] == [
+        c.item for c in C.chunk_filing(filing_html(), "MSFT", 2025, tok=TOK)
+    ]
+    assert (
+        len(sections) == 3 and "228,000" in sections[raw[0].section + 0] + sections[0]
+    )
+    ctx = [f"context {i}" for i in range(len(raw))]
+    recs = C.make_records(raw, "MSFT", 2025, tok=TOK, contexts=ctx)
+    header, context, body = recs[0].text.split("\n\n", 2)
+    assert header.startswith("MSFT · FY2025") and context == "context 0"
+    assert body.startswith(raw[0].body[:20])
+    plain = C.make_records(raw, "MSFT", 2025, tok=TOK)
+    assert recs[0].content_hash != plain[0].content_hash  # stored as a different chunk
+
+
 @pytest.mark.skipif(
     not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set"
 )

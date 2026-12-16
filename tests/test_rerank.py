@@ -106,7 +106,8 @@ def test_per_entity_reranks_within_each_entity_then_interleaves():
     f = Filters(tickers=("META",), fiscal_years=(2024, 2025))
     out = asyncio.run(search_per_entity(reranked.search, "meta headcount", 4, f))
     assert [r.hit.chunk_id for r in out] == [2, 4, 1, 3]  # each year's best first
-    assert scorer.calls == [2, 2]  # one rerank per entity
+    assert scorer.calls == [4]  # every entity's candidates in one rerank call
+    assert [r.first_rank for r in out] == [2, 2, 1, 1]  # rank within its own entity
     assert [r.hit.chunk_id for r in interleave([out[:1], out], 3)] == [
         2,
         4,
@@ -190,3 +191,78 @@ def test_get_reranker_specs(monkeypatch):
         R.get_reranker("bedrock:amazon.rerank-v1:0")
     with pytest.raises(ValueError, match="Unknown reranker"):
         R.get_reranker("openai:whatever")
+
+
+def _two_years():
+    corpus = {
+        2024: [
+            hit(1, "meta headcount 2024 grew", year=2024),
+            hit(2, "meta revenue", year=2024),
+        ],
+        2025: [hit(3, "meta capex", year=2025), hit(4, "meta other", year=2025)],
+    }
+
+    async def base(question, k, filters):
+        return corpus[filters.fiscal_years[0]][:k]
+
+    return base, Filters(tickers=("META",), fiscal_years=(2024, 2025))
+
+
+def test_batched_rerank_keeps_each_entitys_slots():
+    """2024's chunks all outscore 2025's, but 2025 still gets every other slot."""
+    base, f = _two_years()
+    scorer = WordOverlap()
+    out = asyncio.run(
+        search_per_entity(
+            R.RerankingRetriever(base, scorer).search, "meta headcount 2024 grew", 4, f
+        )
+    )
+    assert [r.hit.fiscal_year for r in out] == [2024, 2025, 2024, 2025]
+    assert scorer.calls == [4]
+
+
+def test_batched_and_per_entity_calls_give_the_same_hits():
+    base, f = _two_years()
+    q = "meta headcount 2024 grew"
+    batched = asyncio.run(
+        search_per_entity(R.RerankingRetriever(base, WordOverlap()).search, q, 3, f)
+    )
+    scorer = WordOverlap()
+    unbatched = asyncio.run(
+        search_per_entity(
+            R.RerankingRetriever(base, scorer, batch_entities=False).search, q, 3, f
+        )
+    )
+    assert scorer.calls == [2, 2]
+    assert [(r.hit.chunk_id, r.score, r.first_rank) for r in batched] == [
+        (r.hit.chunk_id, r.score, r.first_rank) for r in unbatched
+    ]
+
+
+def test_batched_rerank_with_no_candidates():
+    async def base(question, k, filters):
+        return []
+
+    f = Filters(tickers=("META",), fiscal_years=(2024, 2025))
+    scorer = WordOverlap()
+    assert (
+        asyncio.run(
+            search_per_entity(R.RerankingRetriever(base, scorer).search, "q", 6, f)
+        )
+        == []
+    )
+    assert scorer.calls == []
+
+
+def test_bedrock_reranker_counts_retries():
+    class Throttled:
+        def invoke_model(self, **kw):
+            body = {"results": [{"index": 0, "relevance_score": 0.5}]}
+            return {
+                "body": io.BytesIO(json.dumps(body).encode()),
+                "ResponseMetadata": {"RetryAttempts": 2},
+            }
+
+    rr = R.BedrockCohereReranker(client=Throttled())
+    assert asyncio.run(rr.score("q", ["a"])) == [0.5]
+    assert rr.retries == 2

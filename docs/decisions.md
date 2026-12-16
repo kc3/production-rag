@@ -4,6 +4,314 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-15 · Keep v1 chunk headers; header v2 and contextual retrieval not adopted
+
+**Test:** three variants of the same chunks (identical boundaries, 3,685 chunks),
+each re-embedded with Titan V2 and run through the current pipeline (row 5:
+hybrid, extracted filters, per entity, Cohere rerank) on the 40 answerable questions.
+
+| Chunk text | hit@6 | MRR@20 | Evidence recall@6 | Questions ranked lower / higher than v1 |
+| --- | --- | --- | --- | --- |
+| No header line (`section-800-nohdr`) | 1.00 | 0.83 | 0.97 | 7 / 2 |
+| **v1 header** (`MSFT · FY2025 · Item 7 MD&A · heading`, current) | **1.00** | **0.88** | **0.97** | — |
+| v2 header (`Microsoft (MSFT) · fiscal year 2025, ended June 30, 2025 · ...`) | 1.00 | 0.86 | 0.99 | 3 / 1 |
+| v1 header + LLM context (`section-800-ctx`) | 1.00 | 0.85 | 0.99 | 3 / 0 |
+
+- **Headers still earn their place** after filters and reranking: without them,
+  7 questions rank their evidence lower (msft-008 and meta-004 from 1 to 3).
+- **v2 and context fix the same one question.** Both recover googl-002's FY2024
+  passage (evidence recall 0.5 → 1.0), the last cross-year miss. Both also push
+  nvda-001, amzn-002 and cmp-002 from rank 1 or 2 down one or two places. On 40
+  questions that is a wash, and MRR is lower.
+- **Contextual retrieval cost ~$10** (3,685 Claude Haiku 4.5 calls with prompt
+  caching, a ~16k-token window of the section per call) and needs an LLM call for
+  every chunk on every re-ingest. Contexts were sensible ("This chunk from
+  Apple's fiscal 2023 Form 10-K Item 7 ... fiscal year 2023 contained 53 weeks").
+  The extra text adds little that the header, the filters and the reranker do not
+  already supply for this corpus, where every chunk's company, year and Item are
+  known from metadata.
+
+**Chosen:** keep `section-800` (v1 headers). Both variants stay as chunker options
+(`--header v2`, `--context`) and ablation rows (`5-h2`, `5-ctx`). Revisit
+contextual retrieval if the corpus grows to documents whose chunks lack this
+metadata, or if a larger golden set shows a consistent recall gain.
+
+**Latency in the ablation table:** the optional rows ran straight after row 5 and
+were throttled (40–58 Cohere retries each against 15 for row 5), so their 2.2–2.5 s
+p50 says nothing about the variants. The table now shows a rerank-retries column,
+and `ablation.py run` pauses 60 s between reranking configs by default.
+
+## 2026-12-15 · Gate proven with top-k = 1; answer rate added to the gate
+
+**Test:** a branch that sets `TOP_K = 1` (one passage to the LLM instead of 6),
+evaluated on all 50 questions and compared with the baseline. Closed unmerged.
+
+| Metric | Baseline | Rerun, same commit | Top-k = 1 |
+| --- | --- | --- | --- |
+| Faithfulness | 0.988 | 0.988 | 0.850 ❌ |
+| Answer relevancy | 0.944 | 0.946 | 0.620 ❌ |
+| Context precision | 0.742 | 0.735 | 0.650 ❌ |
+| Context recall | 0.975 | 0.975 | 0.704 ❌ |
+| Refusal accuracy | 1.000 | 1.000 | 1.000 |
+| Citations valid | 0.975 | 0.975 | 1.000 |
+| Key facts | 0.975 | 0.975 | 0.650 ❌ |
+| Answer rate (new) | — | 1.000 | 0.650 ❌ |
+
+- **Noise:** rerunning the baseline commit moved no metric by more than 0.008, so
+  the 0.03 tolerance sits well above judge noise and needs no per-metric values.
+- **What top-k 1 breaks:** the model refused 14 of 40 answerable questions: all 9
+  cross-year, all 3 cross-company (one passage covers one company or year) and 2
+  single-fact ones whose answer spans two passages. It never answered half a
+  comparison; every key-fact miss is a refusal.
+- **Two metrics improve or hold when the pipeline gets worse.** Refusal accuracy
+  stays 1.00 (refusing more is never penalised on unanswerable questions), and
+  citations valid rises to 1.00 because it is measured only over answered
+  questions. Neither can catch a pipeline that refuses too much.
+
+**Chosen:** add `answer_rate` (share of answerable questions not refused,
+baseline 1.00) to the gate. It is the counterpart of refusal accuracy: together
+they fail both "refuses everything" and "answers everything". Before, false
+refusals were only printed, because the gate assumes higher is better; as a rate
+of answered questions it fits that rule. In this test key facts caught the
+regression too, but only because every miss was a refusal; answer rate names the
+failure directly.
+
+The rerun and top-k results above were computed before `answer_rate` existed;
+its values were derived from the same runs' per-question refusals.
+
+## 2026-12-15 · Regression gate: every baseline metric, missing fails, tolerance 0.03
+
+**Chosen:** `eval/check_regression.py` gates every metric in `eval/baseline.json`
+(faithfulness, answer relevancy, context precision, context recall, refusal
+accuracy, citations valid, key facts). A metric fails when it is missing from the
+results, is not a number (a crashed judge writes NaN or null), or is more than 0.03
+below its baseline. It writes a Markdown table (`--markdown`, and the GitHub job
+summary) for the PR comment. Result metrics outside the baseline, such as Ragas
+answer correctness, are listed and not gated.
+
+**Instead of:**
+- *Defaulting a missing metric to 0 and comparing.* The old script did this and
+  printed the comparison, but a metric that the run stopped producing is a broken
+  eval, and the message should say so rather than show a drop to 0.
+- *Tolerance 0.05.* On 40 answerable questions one question moves a rate by 0.025,
+  so 0.05 let two questions regress unnoticed. 0.03 lets one through, which absorbs
+  a single flaky judge call, and fails on two.
+- *Gating answer correctness.* Not reliable enough to gate (see the Ragas
+  re-baseline entry); key facts is the correctness gate.
+
+**Watch:** the tolerance assumes judge noise below one question per metric. Two
+runs of the same commit will show whether answer relevancy and context precision,
+the judge-heavy metrics, stay inside 0.03; if not, those two get a per-metric
+tolerance instead of a looser global one.
+
+**Also:** CI runs mypy on `src/` (default strictness; stubs missing for boto3,
+botocore and the optional local reranker are ignored). It found one type error:
+the CLI built `"Refused: " + reason` where `reason` is typed `str | None`.
+
+## 2026-12-09 · Ragas re-baseline; correctness gated by key facts, not Ragas answer correctness
+
+**Chosen:** `eval/baseline.json` replaced (it held the Week 1 naive pipeline on 10
+MSFT questions) with the current pipeline on all 50 questions, judged by Claude
+Sonnet 4.6 on Bedrock. Answer correctness is gated by a deterministic check,
+`key_facts`: each answerable golden row lists the figures or phrases that answer
+its question ("142%", "$57.0 billion", "July 2025"), and the answer must state each
+one. Figures match by kind (percent, dollars, count) within the fact's own rounding
+("$58.5 billion" accepts "$58.471 billion"; "~37,000" allows 2%). Ragas answer
+correctness is still reported, not gated.
+
+**Evidence** (40 answerable + 10 unanswerable, commit `f81374a`):
+
+| Metric | Week 1 baseline (10 MSFT, naive) | Now (50, current pipeline) |
+| --- | --- | --- |
+| Faithfulness | 0.88 | 0.99 |
+| Answer relevancy | 0.71 | 0.94 |
+| Context precision | 0.36 | 0.74 |
+| Context recall | 0.81 | 0.975 |
+| Refusal accuracy | 0.00 | 1.00 |
+| Citations valid | — | 0.975 |
+| Key facts | — | 0.975 (39/40; nvda-003 misses "142%") |
+| Ragas answer correctness (not gated) | — | 0.79 |
+
+By type, context precision is 0.96 for single-fact questions but 0.22 cross-year
+and 0.31 cross-company: the interleave fills the 6 slots with chunks from each
+entity, and the judge marks the ones that do not hold the evidence as irrelevant,
+including some at rank 1. That is the per-entity design working as intended, so
+read precision by type.
+
+**Why not Ragas answer correctness** (`FactualCorrectness`, recall mode):
+- *It missed the one wrong answer.* nvda-003 says Data Center revenue grew 162%
+  (the computing line) instead of 142%, and scored 0.80: one wrong claim out of
+  the reference's five, the other four (Hopper, LLMs, ...) being right.
+- *It failed correct answers.* nvda-002 scored 0.0 for omitting a figure the
+  question did not ask for. jnj-001 scored 0.0 for giving both J&J figures the
+  filing reports (138,200 FTE positions, 140,800 employees); the golden answer
+  only had the first. msft-003, meta-001, wmt-003 and jpm-001 scored 0.4–0.5 for
+  leaving out context the reference added ("driven by demand", "up 6%", ROE).
+- A gate on it would fail on judge noise and pass the real error. The key-fact
+  check finds exactly nvda-003 on the same 40 answers, costs nothing, and does
+  not vary between runs.
+
+**Golden set fix:** jnj-001's ground truth now gives both figures, and its key
+fact accepts either.
+
+**Judge failures:** 3 of 200 Ragas scores came back empty (answer relevancy on
+msft-007, googl-001, nvda-003); means exclude them. With 4 judge workers there
+was no throttling warning.
+
+## 2026-12-08 · One rerank call per question, not one per entity
+
+**Chosen:** for questions naming several companies or years,
+`RerankingRetriever.search_entities` fetches every entity's 20 candidates
+concurrently, scores them all in one Cohere call, and takes each entity's top
+chunks from its own candidates before the interleave. Cohere scores each
+(question, chunk) pair independently, so the scores and the selection are the
+same as one call per entity, and each entity keeps its slots. `search_per_entity`
+detects a reranking retriever, so no caller changed. `--no-batch-rerank` keeps the
+old behaviour for comparison. The Bedrock client now counts botocore retries
+(`rag.rerank_retries` on the span, `rerank_call_ms.retries` in eval runs).
+
+**Evidence** (40 answerable questions, run 4 minutes apart so one run's throttling
+does not leak into the other):
+
+| | One call per entity | **One call per question** |
+| --- | --- | --- |
+| hit@6 / MRR@20 / evidence recall@6 | 1.00 / 0.88 / 0.975 | 1.00 / 0.88 / 0.975 (identical per question) |
+| Rerank calls | 55 | **40** |
+| Retries (throttled attempts) | 35 | **12** |
+| Rerank call p50 / p95 | 401 / 6,171 ms | **320 / 2,992 ms** |
+| Retrieval p50 / p95 | 541 / 7,344 ms | **496 / 3,189 ms** |
+
+The retry counts confirm the tail was Bedrock throttling: 35 retries across 55
+calls before, 12 across 40 after. p95 more than halves.
+
+**Instead of:**
+- *Fewer candidates (depth 10).* Lost a passage and did not address the cause.
+- *Rate limiting in the client.* botocore's adaptive mode already backs off;
+  sending fewer requests is the fix that needs no tuning.
+
+**Still open:** 12 retries remain when the eval sends questions back to back,
+far faster than real traffic. Check the Bedrock quota for Cohere Rerank
+requests per minute before deciding whether production needs more; real
+latency will show in the request spans once the service is deployed.
+
+## 2026-12-08 · Ablation runner; rerank latency tail is throttling, keep depth 20
+
+**Chosen:** `eval/ablation.py` runs every retrieval config on the golden set,
+records each in `eval_runs` (tagged with its row key and a shared `run_group`),
+and regenerates the README table between the `ablation` markers from those rows.
+The README numbers are never typed by hand. Each config is a set of
+`retrieval_metrics.py` flags; optional rows (`5-d10`, `4-bge`, `5-h2`, `5-ctx`)
+run with `--with`. Every rerank call is now timed (`rerank_call_ms`).
+
+**Evidence** (40 answerable of 50, commit `a5e2d2b`; hit@6 / MRR@20 / evidence
+recall@6, retrieval latency p50 / p95):
+
+| # | Setup | Result | Latency (ms) |
+| --- | --- | --- | --- |
+| 1 | Naive | 0.50 / 0.29 / 0.42 | — |
+| 1b | Section-800, dense | 0.75 / 0.58 / 0.72 | 163 / 205 |
+| — | 1b + oracle filters, one search | 0.90 / 0.74 / 0.86 | 162 / 208 |
+| 2 | Keyword only | 0.62 / 0.44 / 0.57 | 5 / 18 |
+| 3 | Hybrid | 0.82 / 0.59 / 0.78 | 161 / 212 |
+| 4 | + extracted filters, per entity | 0.95 / 0.73 / 0.93 | 160 / 217 |
+| 5 | + Cohere Rerank 3.5, depth 20 | **1.00 / 0.88 / 0.97** | 505 / 6,025 |
+| — | 5 with depth 10 | 1.00 / 0.89 / 0.96 | 2,508 / 6,429 |
+
+Same ordering as on 30 questions, each row a few points lower: the new questions
+are harder (more FY2023/2024, more cross-year).
+
+**Where the latency tail comes from:** without reranking, retrieval is flat
+(p95 217 ms). With it, 55 rerank calls for 40 questions had a p50 of 593 ms and
+a p95 of 4,981 ms. The depth-10 row sent half as many documents per call, yet
+its calls were 4× slower at p50 (2,347 ms): it ran straight after row 5, so it
+was being throttled, not doing more work. The client retries with botocore's
+`adaptive` mode, which also sleeps before sending once it has seen throttling,
+so slow calls show up as latency, not errors.
+
+**Instead of:**
+- *Depth 10 as the default.* Recall fell by one passage (0.975 → 0.9625:
+  loses meta-002's and cmp-003's second passage, gains googl-002's), and its
+  latency was measured under throttling, so there is no evidence it is faster.
+  Depth stays 20.
+
+**Next:** one rerank call per question instead of one per entity (score every
+entity's candidates together, then split them back by entity before the
+interleave, so the per-entity guarantee holds). That cuts calls from 55 to 40 and
+removes the concurrent burst on multi-entity questions. Record `RetryAttempts`
+from the response metadata on the rerank span to confirm throttling, and check
+the Bedrock service quota for Cohere Rerank.
+
+## 2026-12-08 · Reranker-score abstain threshold stays unset on 50 questions
+
+**Evidence** (`--calibrate`, top Cohere score per question): answerable 0.62–0.98,
+unanswerable 0.47–0.77 (2 more refused with no passages). The lowest answerable
+scores are the three cross-company questions (0.62, 0.66, 0.69): each candidate
+matches only one of the two companies named, so their scores run low by design.
+A threshold below 0.6167 would refuse 2 of 8 unanswerable questions without an
+LLM call (amzn-004 0.47, googl-003 0.51), with a margin of 0.11 to the nearest
+answerable question.
+
+**Chosen:** no threshold. The model already refuses all 10 unanswerable
+questions, so a threshold would only save one LLM call (~0.7 s, ~$0.002) on a
+quarter of them, while any cross-company question scoring a little lower would
+be refused wrongly. A threshold for single-entity questions only (answerable
+minimum 0.76) would sit 0.01 above msft-009 (0.77): tuning to the golden set.
+Revisit with real traffic in `query_log`.
+
+## 2026-12-07 · Golden set grown to 50 questions (40 answerable, 10 unanswerable)
+
+**Chosen:** 20 new questions aimed at the set's gaps: J&J, Chevron, JPM and
+Walmart had 1–2 questions each, FY2023/2024 had 9 of 30, and there was one
+cross-company question. Now 28 single-fact, 9 cross-year, 3 cross-company, 10
+unanswerable. Every evidence quote was checked against the filing text and the
+section chunker. The 4 new unanswerable questions name a company and year in the
+corpus and ask for a fact the filing does not disclose (Prime members, H100 units,
+YouTube subscribers, employees added through Hess), so only the model can refuse
+them; the "no passages" gate cannot.
+
+**Evidence** (current pipeline: hybrid, extracted filters, per entity, Cohere Rerank 3.5):
+
+| | 24 answerable (Week 3) | 40 answerable |
+| --- | --- | --- |
+| hit@6 | 1.00 | 1.00 |
+| MRR@20 | 0.90 | 0.88 |
+| Evidence recall@6 | 0.98 | 0.98 (0.975) |
+| Refusal accuracy | 1.00 (6) | 1.00 (10) |
+| False refusals | 0 | 0 |
+| Citations valid | ~1.0 | 0.975 |
+| Retrieval latency p50 / p95 | 528 / 2,145 ms | 564 / 6,063 ms (620 / 7,783 on a first run) |
+
+What the larger set found:
+- **A wrong answer that passes every check (nvda-003).** Asked for Data Center
+  revenue growth (142%), the model gave 162%, the growth of Data Center
+  *computing*, from the same paragraph. The number is in the cited passage, so
+  the citation check passes. Only a correctness metric against the ground truth
+  catches this: the reason for the Ragas re-baseline (task 3).
+- **A derived number without shown arithmetic (aapl-006).** "An increase of
+  approximately 5,000" with no "166,000 - 161,000" and no citation, so the
+  sentence is flagged as uncited. Left strict: a flagged sentence is the safe failure.
+- **Cross-year evidence misses:** googl-002 (as before) and jpm-004, where the
+  FY2024 headline sentence is not in that year's 3 slots. The answer is still
+  right, using the 2024 column of the FY2025 filing's table.
+- **Multi-entity latency:** retrieval for 2–3 entity questions takes 3.5–5.4 s
+  (aapl-006 searches 3 years), against ~0.45 s for one entity. The cost grows
+  with the number of entities, not the size of the set; likely rerank calls
+  throttled or retried. Measure with the per-stage spans before changing anything.
+- **MRR understates cross-year ranking.** The interleave puts the first entity's
+  top chunk at rank 1, so a question whose first evidence belongs to the second
+  entity scores rank 2 (MRR 0.5) even when both are at the top of their own
+  searches. Read cross-year results by evidence recall, not MRR.
+
+**Labelling fix:** cmp-003 first used a table row (`| Google Cloud | 43,229 |
+58,705 |`) as evidence; the filing also says it in prose ("an increase in
+Google Cloud revenues of $15.5 billion, or 36%"), which is what the model
+retrieved and cited. The evidence now quotes the prose, and cmp-003's evidence
+recall goes from 0.5 to 1.0.
+
+**Filter extraction:** tickers exact 50/50. Years differ from labels for 9 by
+design: 5 name no year, 2 name years outside the corpus, jnj-002 names 2024 as
+the comparison year, and aapl-006's "from 2023 to 2025" is read as a range.
+
 ## 2026-12-07 · Telemetry: OpenTelemetry spans per stage, exporter off by default
 
 **Chosen:** `rag_app.telemetry` creates one trace per request with a span per

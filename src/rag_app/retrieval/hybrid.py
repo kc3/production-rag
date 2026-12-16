@@ -99,6 +99,10 @@ async def search_per_entity(
     entities = split_entities(filters)
     if not entities:
         return list(await search(question, k, filters))
+    # A reranking retriever scores all entities' candidates in one call (see rerank.py).
+    batched = getattr(getattr(search, "__self__", None), "search_entities", None)
+    if batched is not None:
+        return list(await batched(question, k, entities))
     rankings = await asyncio.gather(*(search(question, k, e) for e in entities))
     return interleave(rankings, k)
 

@@ -92,10 +92,16 @@ def test_golden_set_extraction_has_no_wrong_companies_and_only_expected_year_gap
         )
         if got.fiscal_years != want:
             gaps.append(row["id"])
-    # No year mentioned (no filter, by design) or a year outside the corpus (labelled None).
+    # No year mentioned (no filter, by design): amzn-002, cvx-001, cvx-002, meta-003,
+    # msft-004. A year outside the corpus (labelled None): msft-010, wmt-002.
+    # Extra years that are correct by the rules: jnj-002 names 2024 as the comparison
+    # year (answer is in the 2025 filing); aapl-006 says "from 2023 to 2025", a range.
     assert sorted(gaps) == [
+        "aapl-006",
         "amzn-002",
         "cvx-001",
+        "cvx-002",
+        "jnj-002",
         "meta-003",
         "msft-004",
         "msft-010",

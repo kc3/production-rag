@@ -123,6 +123,35 @@ def _as_tuple(value: Any) -> tuple | None:
 # --- Retrievers -----------------------------------------------------------------
 
 
+def _p50_p95(values: Sequence[float]) -> dict[str, int]:
+    if not values:
+        return {}
+    return {
+        "p50": round(statistics.median(values)),
+        "p95": round(statistics.quantiles(values, n=20)[-1])
+        if len(values) > 1
+        else round(values[0]),
+    }
+
+
+class TimedReranker:
+    """Delegates to a reranker and records each call's wall time in ms.
+
+    Per-entity questions make one rerank call per (company, year), so slow calls
+    here (throttling, retries) show up as a long tail even when the median is fine.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self.inner, self.model, self.calls_ms = inner, inner.model, []
+
+    async def score(self, question: str, texts: Sequence[str]) -> list[float]:
+        started = time.perf_counter()
+        try:
+            return await self.inner.score(question, texts)
+        finally:
+            self.calls_ms.append((time.perf_counter() - started) * 1000)
+
+
 def retrieve_db(
     rows: Sequence[dict[str, Any]], args: argparse.Namespace
 ) -> list[list[Retrieved]]:
@@ -138,13 +167,17 @@ def retrieve_db(
     args.embedder = embedder.model if embedder else None
     reranker = get_reranker(args.rerank)
     args.rerank = reranker.model if reranker else "none"
+    if reranker:
+        reranker = TimedReranker(reranker)
     args.latencies_ms = []
+    args.rerank_calls_ms = []
 
     async def run() -> list[list[Retrieved]]:
         pool = await open_pool()
         try:
             if reranker:  # load the model / open the connection outside the timings
                 await reranker.score("warm up", ["warm up"])
+                reranker.calls_ms.clear()
             out = []
             for row in rows:
                 q = row["question"]
@@ -171,7 +204,9 @@ def retrieve_db(
                     else:
                         search = VectorRetriever(conn, embedder, args.chunker).search
                     if reranker:
-                        search = RerankingRetriever(search, reranker, args.depth).search
+                        search = RerankingRetriever(
+                            search, reranker, args.depth, args.batch_rerank
+                        ).search
                     started = time.perf_counter()
                     if args.per_entity:
                         hits = await search_per_entity(search, q, args.depth, filters)
@@ -180,6 +215,9 @@ def retrieve_db(
                     args.latencies_ms.append((time.perf_counter() - started) * 1000)
                     hits = [getattr(h, "hit", h) for h in hits]
                 out.append([Retrieved(h.ticker, h.fiscal_year, h.text) for h in hits])
+            if reranker:
+                args.rerank_calls_ms = reranker.calls_ms
+                args.rerank_retries = getattr(reranker.inner, "retries", None)
             return out
         finally:
             await pool.close()
@@ -225,6 +263,8 @@ def record(metrics: dict[str, Any], args: argparse.Namespace) -> None:
         "per_entity": args.per_entity,
         "rerank": args.rerank,
         "depth": args.depth,
+        "batch_rerank": args.batch_rerank,
+        **getattr(args, "extra_config", {}),
     }
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         conn.execute(
@@ -261,7 +301,7 @@ def filter_accuracy(path: str | Path) -> dict[str, dict[str, int]]:
     return out
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="eval/dataset.jsonl")
     ap.add_argument("--out", default="eval/retrieval.json")
@@ -294,8 +334,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help='Rerank each search\'s candidates, e.g. "bedrock:cohere.rerank-v3-5:0" or "local:BAAI/bge-reranker-v2-m3"',
     )
     ap.add_argument("--depth", type=int, default=DEPTH)
+    ap.add_argument(
+        "--no-batch-rerank",
+        dest="batch_rerank",
+        action="store_false",
+        help="One rerank call per entity instead of one per question",
+    )
     ap.add_argument("--record", action="store_true", help="Store the run in eval_runs")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def evaluate(args: argparse.Namespace, quiet: bool = False) -> dict[str, Any]:
+    """Run one retrieval config; write --out and its .detail.jsonl; return the result."""
     if args.oracle_filters:
         args.filters = "oracle"
     args.oracle_filters = args.filters == "oracle"
@@ -321,12 +371,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         metrics["filter_accuracy"] = filter_accuracy(args.dataset)
     lat = getattr(args, "latencies_ms", [])
     if lat:
-        metrics["latency_ms"] = {
-            "p50": round(statistics.median(lat)),
-            "p95": round(statistics.quantiles(lat, n=20)[-1])
-            if len(lat) > 1
-            else round(lat[0]),
-        }
+        metrics["latency_ms"] = _p50_p95(lat)
+    calls = getattr(args, "rerank_calls_ms", [])
+    if calls:
+        metrics["rerank_call_ms"] = {**_p50_p95(calls), "calls": len(calls)}
+        retries = getattr(args, "rerank_retries", None)
+        if retries is not None:
+            metrics["rerank_call_ms"]["retries"] = retries
     result = {
         "retriever": args.retriever,
         "embedder": args.embedder,
@@ -341,13 +392,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     with open(out.with_suffix(".detail.jsonl"), "w") as f:
         f.writelines(json.dumps(d) + "\n" for d in detail)
 
-    print(json.dumps(result, indent=2))
+    if not quiet:
+        print(json.dumps(result, indent=2))
     misses = [d["id"] for d in detail if not d["hit"]]
     if misses:
         print(f"Not in top {HIT_K}: {', '.join(misses)}", file=sys.stderr)
     if args.record:
         record(metrics, args)
         print("Recorded in eval_runs", file=sys.stderr)
+    return result
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    evaluate(build_parser().parse_args(argv))
     return 0
 
 

@@ -19,6 +19,14 @@ How a filing becomes chunks
 4. Every chunk starts with a header line, e.g.
    "MSFT · FY2025 · Item 1A Risk Factors · Issues in the development, deployment...",
    so retrieval can tell near-identical text from different companies and years apart.
+
+Variants, each stored under its own chunker name so they can be compared side by side:
+
+    --no-header    no header line                           (section-800-nohdr)
+    --header v2    company name and fiscal year end, e.g.   (section-800-h2)
+                   "Microsoft (MSFT) · fiscal year 2025, ended June 30, 2025 · Item 7 MD&A · ..."
+    --context      an LLM-written sentence or two placing   (section-800-ctx)
+                   the chunk in its section, after the header (rag_app.ingest.context)
 """
 
 from __future__ import annotations
@@ -30,6 +38,7 @@ import sys
 import warnings
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from functools import cache
 from typing import Any, Protocol
 
@@ -314,6 +323,24 @@ class ChunkRecord:
     content_hash: str
 
 
+def header_line_v2(
+    ticker: str, fiscal_year: int, item: str, heading: str | None, period_end: date
+) -> str:
+    """Header v2: the company's name and when its fiscal year ended, as questions say them."""
+    from rag_app.retrieval.filters import COMPANIES
+
+    name = COMPANIES.get(ticker, (ticker,))[0]
+    ended = f"{period_end:%B} {period_end.day}, {period_end.year}"
+    parts = [
+        f"{name} ({ticker})",
+        f"fiscal year {fiscal_year}, ended {ended}",
+        f"Item {item} {KEEP_ITEMS.get(item, '')}".strip(),
+    ]
+    if heading:
+        parts.append(heading[:200])
+    return " · ".join(parts)
+
+
 def header_line(ticker: str, fiscal_year: int, item: str, heading: str | None) -> str:
     parts = [
         ticker,
@@ -415,33 +442,84 @@ def chunk_section(
     return [(h, body) for h, body in out if body]
 
 
+@dataclass(frozen=True)
+class RawChunk:
+    """A chunk before its header line: what the context step needs to see."""
+
+    item: str
+    heading: str | None
+    body: str
+    section: int  # index into the filing's section texts
+
+
+def split_filing(
+    html: bytes | str, ticker: str, fiscal_year: int, tok: Tokenizer | None = None
+) -> tuple[list[RawChunk], list[str]]:
+    """Chunks without headers, plus the full text of each Item section they came from."""
+    tok = tok or default_tokenizer()
+    raw: list[RawChunk] = []
+    sections: list[str] = []
+    for section in find_sections(html_to_blocks(html)):
+        sections.append("\n\n".join(b.text for b in drop_page_noise(section.blocks)))
+        for heading, body in chunk_section(section, ticker, fiscal_year, tok):
+            raw.append(RawChunk(section.item, heading, body, len(sections) - 1))
+    return raw, sections
+
+
+def make_records(
+    raw: Sequence[RawChunk],
+    ticker: str,
+    fiscal_year: int,
+    tok: Tokenizer | None = None,
+    header: str | None = "v1",
+    period_end: date | None = None,
+    contexts: Sequence[str] | None = None,
+) -> list[ChunkRecord]:
+    """Header line (v1, v2 or none), optional context, then the body."""
+    tok = tok or default_tokenizer()
+    if header == "v2" and period_end is None:
+        raise ValueError("header v2 needs the filing's period_end")
+    records: list[ChunkRecord] = []
+    for n, r in enumerate(raw):
+        parts = []
+        if header == "v1":
+            parts.append(header_line(ticker, fiscal_year, r.item, r.heading))
+        elif header == "v2":
+            assert period_end is not None
+            parts.append(
+                header_line_v2(ticker, fiscal_year, r.item, r.heading, period_end)
+            )
+        if contexts is not None and contexts[n]:
+            parts.append(contexts[n])
+        parts.append(r.body)
+        text = "\n\n".join(parts)
+        records.append(
+            ChunkRecord(
+                item=r.item,
+                heading=r.heading,
+                position=n,
+                text=text,
+                token_count=len(tok.encode(text)),
+                content_hash=hashlib.sha256(text.encode()).hexdigest(),
+            )
+        )
+    return records
+
+
 def chunk_filing(
     html: bytes | str,
     ticker: str,
     fiscal_year: int,
     tok: Tokenizer | None = None,
     with_header: bool = True,
+    header: str = "v1",
+    period_end: date | None = None,
 ) -> list[ChunkRecord]:
     tok = tok or default_tokenizer()
-    records: list[ChunkRecord] = []
-    for section in find_sections(html_to_blocks(html)):
-        for heading, body in chunk_section(section, ticker, fiscal_year, tok):
-            text = (
-                f"{header_line(ticker, fiscal_year, section.item, heading)}\n\n{body}"
-                if with_header
-                else body
-            )
-            records.append(
-                ChunkRecord(
-                    item=section.item,
-                    heading=heading,
-                    position=len(records),
-                    text=text,
-                    token_count=len(tok.encode(text)),
-                    content_hash=hashlib.sha256(text.encode()).hexdigest(),
-                )
-            )
-    return records
+    raw, _ = split_filing(html, ticker, fiscal_year, tok)
+    return make_records(
+        raw, ticker, fiscal_year, tok, header if with_header else None, period_end
+    )
 
 
 # --- 4. Store ----------------------------------------------------------------
@@ -505,17 +583,42 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument(
         "--no-header", action="store_true", help="Omit header lines (ablation)"
     )
+    ap.add_argument(
+        "--header",
+        choices=["v1", "v2"],
+        default="v1",
+        help="v2 names the company and the fiscal year end (chunker suffix -h2)",
+    )
+    ap.add_argument(
+        "--context",
+        action="store_true",
+        help="Prepend LLM-written context to each chunk (chunker suffix -ctx); "
+        "see rag_app.ingest.context",
+    )
     ap.add_argument("--dry-run", action="store_true", help="Print stats; write nothing")
     args = ap.parse_args(argv)
-    chunker = args.chunker + (
-        "-nohdr" if args.no_header and not args.chunker.endswith("-nohdr") else ""
-    )
+    if args.no_header and (args.header != "v1" or args.context):
+        ap.error("--no-header cannot be combined with --header v2 or --context")
+    suffix = "-nohdr" if args.no_header else "-h2" if args.header == "v2" else ""
+    suffix += "-ctx" if args.context else ""
+    chunker = args.chunker if args.chunker.endswith(suffix) else args.chunker + suffix
+    contextualizer = None
+    estimated = None
+    if args.context and not args.dry_run:
+        from rag_app.ingest.context import Contextualizer
+
+        contextualizer = Contextualizer()
+    elif args.context:
+        from rag_app.ingest.context import Usage, estimate
+
+        estimated = Usage()
 
     store = store_from_uri(os.environ.get("RAG_RAW_STORE", DEFAULT_STORE))
     conn = connect()
     try:
         docs = conn.execute(
-            "SELECT id, ticker, fiscal_year FROM documents ORDER BY ticker, fiscal_year"
+            "SELECT id, ticker, fiscal_year, period_end FROM documents "
+            "ORDER BY ticker, fiscal_year"
         ).fetchall()
         wanted = {t.upper() for t in args.ticker} if args.ticker else None
         docs = [d for d in docs if not wanted or d[1] in wanted]
@@ -525,14 +628,31 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
         changed = 0
-        for doc_id, ticker, year in docs:
+        for doc_id, ticker, year, period_end in docs:
             html = store.read(f"{ticker}/{year}/10-K.htm")
             if html is None:
                 print(
                     f"{ticker} FY{year}: raw filing missing from store", file=sys.stderr
                 )
                 continue
-            chunks = chunk_filing(html, ticker, year, with_header=not args.no_header)
+            raw, sections = split_filing(html, ticker, year)
+            if estimated is not None:
+                e = estimate(raw, sections)
+                for f in ("calls", "input", "cache_write", "cache_read", "output"):
+                    setattr(estimated, f, getattr(estimated, f) + getattr(e, f))
+            contexts = (
+                contextualizer.run(ticker, year, raw, sections)
+                if contextualizer
+                else None
+            )
+            chunks = make_records(
+                raw,
+                ticker,
+                year,
+                header=None if args.no_header else args.header,
+                period_end=period_end,
+                contexts=contexts,
+            )
             by_item = {i: sum(1 for c in chunks if c.item == i) for i in KEEP_ITEMS}
             tokens = sum(c.token_count for c in chunks)
             missing = [i for i, n in by_item.items() if n == 0]
@@ -549,6 +669,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 conn.execute("TRUNCATE answer_cache")
             conn.commit()
             print(f"{changed} document(s) re-chunked under chunker '{chunker}'")
+        if contextualizer:
+            print(contextualizer.summary())
+        if estimated is not None:
+            print(
+                f"Context estimate: {estimated.calls} calls, ~{estimated.cache_read:,} "
+                f"cache-read tokens, ~${estimated.cost():.2f}"
+            )
     finally:
         conn.close()
     return 0
