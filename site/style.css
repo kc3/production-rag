@@ -124,11 +124,19 @@ article { margin-top: 2.25rem; padding-top: 1.75rem; border-top: 2px solid var(-
 
 #sources { margin-top: 1.75rem; }
 h3 { font-size: 1.0625rem; font-weight: 700; margin-bottom: 0.4rem; }
-#sources li { display: grid; grid-template-columns: 1.9rem 1fr; gap: 0.6rem; padding: 0.5rem 0; }
+#sources li { display: grid; grid-template-columns: 1.9rem minmax(0, 1fr); gap: 0.6rem; padding: 0.5rem 0; }
 #sources li:target, #sources li.flash { background: var(--bar); box-shadow: -0.5rem 0 0 var(--bar), 0.5rem 0 0 var(--bar); }
 .n { align-self: start; border-radius: 2px; text-align: center; font-weight: 700; background: var(--bar); }
 #cited .n { background: var(--marker); }
 .where { display: block; color: var(--soft); font-size: 0.9375rem; }
+blockquote { margin: 0.45rem 0 0.2rem; max-width: 40rem; color: var(--soft); line-height: 1.6; overflow-wrap: anywhere; }
+mark, .marked td { background: var(--marker); color: var(--ink); }
+mark { padding: 0.08em 0.15em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.scroll { margin: 0.5rem 0 0.2rem; overflow-x: auto; }
+.scroll table { border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+.scroll th, .scroll td { padding: 0.35rem 0.9rem 0.35rem 0.5rem; text-align: right; white-space: nowrap; }
+.scroll th { color: var(--soft); font-weight: 600; }
+.scroll th:first-child, .scroll td:first-child { text-align: left; white-space: normal; min-width: 9rem; }
 details { margin-top: 0.75rem; }
 summary { cursor: pointer; color: var(--green); padding: 0.25rem 0; }
 .meta { margin-top: 1.25rem; color: var(--soft); font-size: 0.9375rem; }
@@ -140,12 +148,12 @@ summary { cursor: pointer; color: var(--green); padding: 0.25rem 0; }
 /* --- The ledger: continuous printout paper, one stripe per other company --- */
 .ledger { position: sticky; top: 1.5rem; }
 #ledger-note { margin: 0.2rem 0 0.9rem; color: var(--soft); font-size: 0.9375rem; }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { padding: 0; text-align: left; }
-thead th { padding: 0.4rem 0.6rem; font-size: 0.9375rem; font-weight: 600; color: var(--soft); border-bottom: 2px solid var(--ink); }
-tbody th { padding: 0 0.6rem; font-weight: 600; white-space: nowrap; }
-tbody tr:nth-child(odd) { background: var(--bar); }
-td a {
+.ledger table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ledger th, .ledger td { padding: 0; text-align: left; }
+.ledger thead th { padding: 0.4rem 0.6rem; font-size: 0.9375rem; font-weight: 600; color: var(--soft); border-bottom: 2px solid var(--ink); }
+.ledger tbody th { padding: 0 0.6rem; font-weight: 600; white-space: nowrap; }
+.ledger tbody tr:nth-child(odd) { background: var(--bar); }
+.ledger td a {
   display: block;
   padding: 0.55rem 0.6rem;
   color: var(--ink);
@@ -154,9 +162,9 @@ td a {
   white-space: nowrap;
   transition: background-color 0.25s;
 }
-td a:hover { text-decoration: underline; }
-td.read a { background: var(--bar-read); }
-td.cited a { background: var(--marker); font-weight: 700; }
+.ledger td a:hover { text-decoration: underline; }
+.ledger td.read a { background: var(--bar-read); }
+.ledger td.cited a { background: var(--marker); font-weight: 700; }
 .key { margin-top: 0.8rem; display: flex; gap: 1.5rem; color: var(--soft); font-size: 0.9375rem; }
 .key span::before { content: ""; display: inline-block; width: 1.1em; height: 1.1em; margin-right: 0.45em; vertical-align: -0.2em; }
 .k-read::before { background: var(--bar-read); }
@@ -174,8 +182,8 @@ footer p { max-width: 46rem; margin-bottom: 0.4rem; }
   h1 { font-size: 2rem; }
   form { grid-template-columns: 1fr; }
   #submit { padding: 0.75rem; }
-  thead th, tbody th, td a { padding-left: 0.4rem; padding-right: 0.2rem; font-size: 0.875rem; }
-  tbody th { white-space: normal; line-height: 1.25; }
-  table { font-variant-numeric: normal; }
+  .ledger thead th, .ledger tbody th, .ledger td a { padding-left: 0.4rem; padding-right: 0.2rem; font-size: 0.875rem; }
+  .ledger tbody th { white-space: normal; line-height: 1.25; }
+  .ledger table { font-variant-numeric: normal; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }

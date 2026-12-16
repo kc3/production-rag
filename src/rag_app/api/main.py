@@ -53,6 +53,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from rag_app.api.store import Store, cache_key, estimate_cost
+from rag_app.generation.excerpts import add_excerpts
 from rag_app.retrieval.filters import extract_filters, split_entities
 from rag_app.retrieval.vector import Filters
 from rag_app.telemetry import (
@@ -81,8 +82,14 @@ class FeedbackRequest(BaseModel):
 
 
 def public(answer: dict[str, Any]) -> dict[str, Any]:
-    """The answer as clients see it: passage texts stay server-side."""
-    return {k: v for k, v in answer.items() if k != "contexts"}
+    """The answer as clients see it. Passage texts stay server-side, except for the
+    sentence or table row that backs each citation."""
+    out = {k: v for k, v in answer.items() if k != "contexts"}
+    if not answer["refused"]:
+        out["passages"] = add_excerpts(
+            answer["passages"], answer.get("contexts") or [], answer["text"]
+        )
+    return out
 
 
 def _rerank_calls(filters: dict[str, Any]) -> int:

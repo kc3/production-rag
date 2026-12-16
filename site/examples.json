@@ -8,57 +8,71 @@
       "passages": [
         {
           "n": 1,
-          "chunk_id": 2640,
-          "ticker": "META",
-          "fiscal_year": 2024,
           "item": "7",
+          "score": 0.86331123,
+          "ticker": "META",
           "heading": "Consolidated and Segment Results",
-          "score": 0.86331123
+          "chunk_id": 2640,
+          "fiscal_year": 2024,
+          "excerpts": [
+            {
+              "before": "",
+              "quote": "Headcount was 74,067 as of December 31, 2024, an increase of 10% year-over-year.",
+              "after": ""
+            }
+          ]
         },
         {
           "n": 2,
-          "chunk_id": 2772,
-          "ticker": "META",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.9229352,
+          "ticker": "META",
           "heading": "Consolidated and Segment Results",
-          "score": 0.9229352
+          "chunk_id": 2772,
+          "fiscal_year": 2025,
+          "excerpts": [
+            {
+              "before": "",
+              "quote": "Headcount was 78,865 as of December 31, 2025, an increase of 6% year-over-year.",
+              "after": ""
+            }
+          ]
         },
         {
           "n": 3,
-          "chunk_id": 2562,
-          "ticker": "META",
-          "fiscal_year": 2024,
           "item": "1",
+          "score": 0.77405477,
+          "ticker": "META",
           "heading": "Human Capital",
-          "score": 0.77405477
+          "chunk_id": 2562,
+          "fiscal_year": 2024
         },
         {
           "n": 4,
-          "chunk_id": 2795,
-          "ticker": "META",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.9041187,
+          "ticker": "META",
           "heading": "Research and development",
-          "score": 0.9041187
+          "chunk_id": 2795,
+          "fiscal_year": 2025
         },
         {
           "n": 5,
-          "chunk_id": 2664,
-          "ticker": "META",
-          "fiscal_year": 2024,
           "item": "7",
+          "score": 0.70067,
+          "ticker": "META",
           "heading": "Research and development",
-          "score": 0.70067
+          "chunk_id": 2664,
+          "fiscal_year": 2024
         },
         {
           "n": 6,
-          "chunk_id": 2693,
-          "ticker": "META",
-          "fiscal_year": 2025,
           "item": "1",
+          "score": 0.8858788,
+          "ticker": "META",
           "heading": "Human Capital",
-          "score": 0.8858788
+          "chunk_id": 2693,
+          "fiscal_year": 2025
         }
       ],
       "cited": [
@@ -69,70 +83,103 @@
     "recorded_on": "2026-12-16"
   },
   {
-    "question": "Which grew faster in 2025, AWS or Google Cloud?",
+    "question": "How fast did AWS grow in 2025?",
     "answer": {
-      "text": "Google Cloud grew faster in 2025. Google Cloud revenues increased 36% from 2024 to 2025 [2], while AWS sales increased 20% in 2025 compared to the prior year [1].",
+      "text": "AWS sales increased 20% in 2025, compared to the prior year [1]. This growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts [1]. In dollar terms, AWS sales were $107,556 million in 2024 and $128,725 million in 2025 [2].",
       "refused": false,
       "reason": null,
       "passages": [
         {
           "n": 1,
-          "item": "7",
-          "score": 0.37917203,
-          "ticker": "AMZN",
-          "heading": "Net Sales",
           "chunk_id": 358,
-          "fiscal_year": 2025
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Net Sales",
+          "score": 0.74385756,
+          "excerpts": [
+            {
+              "before": "",
+              "quote": "AWS sales increased 20% in 2025, compared to the prior year.",
+              "after": "The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts."
+            },
+            {
+              "before": "AWS sales increased 20% in 2025, compared to the prior year.",
+              "quote": "The sales growth primarily reflects increased customer usage, partially offset by pricing changes primarily driven by long-term customer contracts.",
+              "after": ""
+            }
+          ]
         },
         {
           "n": 2,
+          "chunk_id": 357,
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
           "item": "7",
-          "score": 0.6932451,
-          "ticker": "GOOGL",
-          "heading": "Google Cloud",
-          "chunk_id": 1008,
-          "fiscal_year": 2025
+          "heading": "Net Sales",
+          "score": 0.64128816,
+          "excerpts": [
+            {
+              "heading": [
+                [
+                  "Year Ended December 31,",
+                  "",
+                  ""
+                ],
+                [
+                  "",
+                  "2024",
+                  "2025"
+                ]
+              ],
+              "row": [
+                "AWS",
+                "107,556",
+                "128,725"
+              ]
+            }
+          ]
         },
         {
           "n": 3,
-          "item": "7",
-          "score": 0.23672834,
-          "ticker": "AMZN",
-          "heading": "Operating Income",
           "chunk_id": 365,
-          "fiscal_year": 2025
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Operating Income",
+          "score": 0.55767727
         },
         {
           "n": 4,
+          "chunk_id": 364,
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
           "item": "7",
-          "score": 0.4135014,
-          "ticker": "GOOGL",
-          "heading": "Segment Profitability",
-          "chunk_id": 1016,
-          "fiscal_year": 2025
+          "heading": "General and Administrative",
+          "score": 0.41023695
         },
         {
           "n": 5,
-          "item": "7",
-          "score": 0.19415417,
+          "chunk_id": 373,
           "ticker": "AMZN",
-          "heading": "Net Sales",
-          "chunk_id": 357,
-          "fiscal_year": 2025
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Effect of Foreign Exchange Rates",
+          "score": 0.4071218
         },
         {
           "n": 6,
+          "chunk_id": 353,
+          "ticker": "AMZN",
+          "fiscal_year": 2025,
           "item": "7",
-          "score": 0.4054258,
-          "ticker": "GOOGL",
-          "heading": "Executive Overview",
-          "chunk_id": 1002,
-          "fiscal_year": 2025
+          "heading": "Liquidity and Capital Resources",
+          "score": 0.30809703
         }
       ],
       "cited": [
-        2,
-        1
+        1,
+        2
       ]
     },
     "recorded_on": "2026-12-16"
@@ -146,57 +193,88 @@
       "passages": [
         {
           "n": 1,
-          "chunk_id": 3377,
-          "ticker": "NVDA",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.95885104,
+          "ticker": "NVDA",
           "heading": "Fiscal Year 2025 Summary",
-          "score": 0.95885104
+          "chunk_id": 3377,
+          "fiscal_year": 2025,
+          "excerpts": [
+            {
+              "before": "",
+              "quote": "Revenue for fiscal year 2025 was $130.5 billion, up 114% from a year ago.",
+              "after": ""
+            }
+          ]
         },
         {
           "n": 2,
-          "chunk_id": 3376,
-          "ticker": "NVDA",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.9568646,
+          "ticker": "NVDA",
           "heading": "Fiscal Year 2025 Summary",
-          "score": 0.9568646
+          "chunk_id": 3376,
+          "fiscal_year": 2025,
+          "excerpts": [
+            {
+              "heading": [
+                [
+                  "Year Ended",
+                  "",
+                  "",
+                  ""
+                ],
+                [
+                  "Jan 26, 2025",
+                  "Jan 28, 2024",
+                  "Change",
+                  ""
+                ]
+              ],
+              "row": [
+                "Revenue",
+                "$130,497",
+                "$60,922",
+                "Up 114%"
+              ]
+            }
+          ]
         },
         {
           "n": 3,
-          "chunk_id": 3385,
-          "ticker": "NVDA",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.918838,
+          "ticker": "NVDA",
           "heading": "Reportable Segments",
-          "score": 0.918838
+          "chunk_id": 3385,
+          "fiscal_year": 2025
         },
         {
           "n": 4,
-          "chunk_id": 3386,
-          "ticker": "NVDA",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.90432173,
+          "ticker": "NVDA",
           "heading": "Operating Income by Reportable Segments",
-          "score": 0.90432173
+          "chunk_id": 3386,
+          "fiscal_year": 2025
         },
         {
           "n": 5,
-          "chunk_id": 3384,
-          "ticker": "NVDA",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.8820324,
+          "ticker": "NVDA",
           "heading": "Results of Operations",
-          "score": 0.8820324
+          "chunk_id": 3384,
+          "fiscal_year": 2025
         },
         {
           "n": 6,
-          "chunk_id": 3387,
-          "ticker": "NVDA",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.8763069,
+          "ticker": "NVDA",
           "heading": "Compute & Networking revenue",
-          "score": 0.8763069
+          "chunk_id": 3387,
+          "fiscal_year": 2025
         }
       ],
       "cited": [
@@ -216,57 +294,57 @@
       "passages": [
         {
           "n": 1,
-          "chunk_id": 156,
-          "ticker": "AAPL",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.750937,
+          "ticker": "AAPL",
           "heading": "Rest of Asia Pacific",
-          "score": 0.750937
+          "chunk_id": 156,
+          "fiscal_year": 2025
         },
         {
           "n": 2,
-          "chunk_id": 154,
-          "ticker": "AAPL",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.50886196,
+          "ticker": "AAPL",
           "heading": "Segment Operating Performance",
-          "score": 0.50886196
+          "chunk_id": 154,
+          "fiscal_year": 2025
         },
         {
           "n": 3,
-          "chunk_id": 151,
-          "ticker": "AAPL",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.44145688,
+          "ticker": "AAPL",
           "heading": null,
-          "score": 0.44145688
+          "chunk_id": 151,
+          "fiscal_year": 2025
         },
         {
           "n": 4,
-          "chunk_id": 157,
-          "ticker": "AAPL",
-          "fiscal_year": 2025,
           "item": "7",
+          "score": 0.3420444,
+          "ticker": "AAPL",
           "heading": "Products and Services Performance",
-          "score": 0.3420444
+          "chunk_id": 157,
+          "fiscal_year": 2025
         },
         {
           "n": 5,
-          "chunk_id": 114,
-          "ticker": "AAPL",
-          "fiscal_year": 2025,
           "item": "1",
+          "score": 0.3367895,
+          "ticker": "AAPL",
           "heading": "Company Background",
-          "score": 0.3367895
+          "chunk_id": 114,
+          "fiscal_year": 2025
         },
         {
           "n": 6,
-          "chunk_id": 118,
-          "ticker": "AAPL",
-          "fiscal_year": 2025,
           "item": "1",
+          "score": 0.32895017,
+          "ticker": "AAPL",
           "heading": "Markets and Distribution",
-          "score": 0.32895017
+          "chunk_id": 118,
+          "fiscal_year": 2025
         }
       ],
       "cited": []

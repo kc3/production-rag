@@ -79,15 +79,37 @@ function showText(text, valid) {
   $("answer").replaceChildren(...nodes, text.slice(last));
 }
 
+// Opens the filing at the quoted sentence, highlighted, in browsers that support text
+// fragments. Elsewhere, or if the sentence isn't found, it opens at the top.
+function filingLink(f, quote) {
+  if (!quote) return f.url;
+  const text = quote.replace(/[\s.;:,]+$/, "");
+  return `${f.url}#:~:text=${encodeURIComponent(text).replace(/-/g, "%2D")}`;
+}
+
+// The sentence or table row behind a citation, copied from the filing by the server.
+function excerpt(e) {
+  if (e.quote) {
+    return el("blockquote", {}, e.before ? `${e.before} ` : "", el("mark", { textContent: e.quote }), e.after ? ` ${e.after}` : "");
+  }
+  const row = (cells, cell) => el("tr", {}, ...cells.map((c) => el(cell, { textContent: c })));
+  const marked = row(e.row, "td");
+  marked.className = "marked";
+  return el("div", { className: "scroll", tabIndex: 0 },
+    el("table", {}, el("thead", {}, ...e.heading.map((h) => row(h, "th"))), el("tbody", {}, marked)));
+}
+
 function sourceRow(p) {
   const f = state.filings.get(key(p.ticker, p.fiscal_year));
   const title = `${state.names.get(p.ticker) ?? p.ticker}, fiscal ${p.fiscal_year}`;
-  const name = f ? el("a", { href: f.url, target: "_blank", rel: "noopener", textContent: title }) : title;
+  const excerpts = p.excerpts ?? [];
+  const href = f && filingLink(f, excerpts.find((e) => e.quote)?.quote);
+  const name = f ? el("a", { href, target: "_blank", rel: "noopener", textContent: title }) : title;
   const section = p.item ? `Item ${p.item}, ${ITEMS[p.item] ?? ""}`.replace(/, $/, "") : "";
   const where = [section, p.heading].filter(Boolean).join(": ");
   return el("li", { id: `source-${p.n}` },
     el("span", { className: "n", textContent: p.n }),
-    el("div", {}, name, el("span", { className: "where", textContent: where })));
+    el("div", {}, name, el("span", { className: "where", textContent: where }), ...excerpts.map(excerpt)));
 }
 
 function showSources(passages, cited) {

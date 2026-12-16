@@ -46,7 +46,7 @@ class Validation:
         )
 
 
-def _markers(text: str) -> list[int]:
+def cited_numbers(text: str) -> list[int]:
     """Passage numbers in [2], [1][3], [1, 3] and [2-4] markers."""
     out: list[int] = []
     for group in CITE_RE.findall(text):
@@ -82,7 +82,7 @@ def validate(answer: str, passages: Sequence[str]) -> Validation:
     cited: list[int] = []
     invalid: list[int] = []
     for sentence in sentences:
-        for m in _markers(sentence):
+        for m in cited_numbers(sentence):
             if 1 <= m <= n:
                 cited += [m] if m not in cited else []
             elif m not in invalid:
@@ -94,7 +94,7 @@ def validate(answer: str, passages: Sequence[str]) -> Validation:
     uncited: list[str] = []
     unverified: list[str] = []
     for sentence in sentences:
-        good = [m for m in _markers(sentence) if 1 <= m <= n]
+        good = [m for m in cited_numbers(sentence) if 1 <= m <= n]
         bare = CITE_RE.sub("", sentence)
         if not good and CALC_RE.search(bare):  # shown arithmetic: check the inputs only
             lhs, rhs = bare.rsplit("=", 1)
@@ -117,7 +117,7 @@ def strip_invalid(answer: str, n_passages: int) -> str:
     """Remove markers that point past the last passage; keep valid ones untouched."""
 
     def keep(m: re.Match[str]) -> str:
-        nums = [x for x in _markers(m[2]) if 1 <= x <= n_passages]
+        nums = [x for x in cited_numbers(m[2]) if 1 <= x <= n_passages]
         return m[1] + "".join(f"[{x}]" for x in nums) if nums else ""
 
     return re.sub(r"(\s?)(" + CITE_RE.pattern + ")", keep, answer)
