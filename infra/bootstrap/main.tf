@@ -1,5 +1,5 @@
 # One-time account setup, applied by hand with admin credentials (see ../README.md):
-# the Terraform state bucket, the image repository and the role that
+# the Terraform state bucket, the image repository, the monthly budget and the role that
 # .github/workflows/deploy.yml assumes. Everything else is in infra/ and is applied by
 # that role.
 

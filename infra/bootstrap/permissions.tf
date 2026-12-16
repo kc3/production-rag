@@ -8,12 +8,11 @@ locals {
   iam          = "arn:aws:iam::${local.account_id}"
   app_roles    = "${local.iam}:role/${var.project}-app-*"
   raw_bucket   = "arn:aws:s3:::${var.project}-raw-${local.account_id}"
+  site_bucket  = "arn:aws:s3:::${var.project}-site-${local.account_id}"
   regional     = "${var.region}:${local.account_id}"
   app_secrets  = "arn:aws:secretsmanager:${local.regional}:secret:${var.project}*"
-  rds_secrets  = "arn:aws:secretsmanager:${local.regional}:secret:rds!*" # RDS-managed passwords
   app_logs     = "arn:aws:logs:${local.regional}:log-group:/${var.project}*"
   schedules    = "arn:aws:scheduler:${local.regional}:schedule/*/${var.project}*"
-  app_budgets  = "arn:aws:budgets::${local.account_id}:budget/${var.project}*"
   state_object = "${aws_s3_bucket.state.arn}/app/terraform.tfstate"
 }
 
@@ -78,6 +77,13 @@ data "aws_iam_policy_document" "deploy" {
     }
   }
 
+  # CloudFront is global and creates distributions without a resource ARN.
+  statement {
+    sid       = "Cdn"
+    actions   = ["cloudfront:*"]
+    resources = ["*"]
+  }
+
   # The stack has no EC2 instances; a leaked token must not be able to start any.
   statement {
     sid    = "NoInstances"
@@ -94,19 +100,18 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid = "NamedResources"
     actions = [
-      "budgets:*",
       "logs:*",
       "s3:*",
       "scheduler:*",
       "secretsmanager:*",
     ]
     resources = [
-      local.app_budgets,
       local.app_logs,
       local.app_secrets,
       local.raw_bucket,
       "${local.raw_bucket}/*",
-      local.rds_secrets,
+      local.site_bucket,
+      "${local.site_bucket}/*",
       local.schedules,
     ]
   }
@@ -114,7 +119,7 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid = "Lookups"
     actions = [
-      "kms:DescribeKey", # RDS checks the key that encrypts its managed password
+      "kms:DescribeKey", # RDS checks the key that encrypts its storage
       "logs:DescribeLogGroups",
       "secretsmanager:GetRandomPassword",
     ]
@@ -214,7 +219,7 @@ data "aws_iam_policy_document" "app_boundary" {
   statement {
     sid       = "Secrets"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [local.app_secrets, local.rds_secrets]
+    resources = [local.app_secrets]
   }
 
   statement {
@@ -239,13 +244,10 @@ data "aws_iam_policy_document" "app_boundary" {
     resources = [aws_ecr_repository.app.arn]
   }
 
-  # Scheduled sleep: stop the database and scale the service to zero.
+  # Keeps the database stopped while the stack sleeps.
   statement {
-    sid     = "Sleep"
-    actions = ["ecs:UpdateService", "rds:StopDBInstance"]
-    resources = [
-      "arn:aws:ecs:${local.regional}:service/${var.project}*",
-      "arn:aws:rds:${local.regional}:db:${var.project}*",
-    ]
+    sid       = "Sleep"
+    actions   = ["rds:StopDBInstance"]
+    resources = ["arn:aws:rds:${local.regional}:db:${var.project}*"]
   }
 }
