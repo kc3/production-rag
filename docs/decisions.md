@@ -4,6 +4,24 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-16 · Deploy: one manual job on an ARM runner
+
+**Chosen:** one workflow builds the image, applies `infra/`, publishes the page and
+checks the live address. It runs on GitHub's ARM runner, free for public repositories,
+because the service runs on ARM: the image builds natively instead of under emulation.
+Ingest is a separate command (`make ingest`) that runs the API's image as a one-off task.
+
+- **The image tag is the commit SHA**, so what is running is always a known commit. Tags
+  are immutable; a rerun for the same commit reuses the image.
+- **Ingest runs inside the VPC**, because the database has no public address. It peaked
+  at about 200 MB on the largest filing, so the task's 1 GB is enough.
+
+**Instead of:**
+- *Separate build and deploy jobs.* Both need the `prod` environment for AWS access, so
+  each could ask for its own approval.
+- *Deploying on every merge.* A deploy also wakes the stack, which costs money.
+- *Ingest as part of the deploy.* Most deploys do not change the corpus or the chunking.
+
 ## 2026-12-16 · Show the sentence behind each citation, picked by rules
 
 **Chosen:** each cited passage comes back with the one sentence or table row that best

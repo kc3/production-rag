@@ -1,23 +1,40 @@
 name: deploy
 
 # Manual only. Start a deploy from the Actions tab or with `gh workflow run deploy`
-# after checking that CI is green on main. This is the approval step. The repo is
-# public, so the `prod` environment can also require a reviewer (Settings >
-# Environments > prod) for a second approval.
+# after CI is green on main; the `prod` environment then asks a reviewer to approve it.
+#
+# Builds the image for this commit, applies infra/, publishes the demo page and checks
+# the live address. Safe to run again: an image that already exists is not rebuilt.
 on:
   workflow_dispatch:
+    inputs:
+      awake:
+        description: Run the API. Off removes the load balancer and service and stops the database.
+        type: boolean
+        default: true
 
 permissions:
-  id-token: write   # required for OIDC
+  id-token: write # OIDC, no stored AWS keys
   contents: read
-  actions: read     # lets the job check CI status for this commit
+  actions: read # lets the job check CI status for this commit
+
+# Never two at once, and never cancel one halfway through an apply.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  PROJECT: production-rag
+  TF_IN_AUTOMATION: "1"
 
 jobs:
   deploy:
     # Only deploy from main.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm # the service runs on ARM, so the image builds natively
     environment: prod
+    timeout-minutes: 75 # the first deploy creates the database and the CDN
     steps:
       - uses: actions/checkout@v4
 
@@ -35,7 +52,64 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
+          aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # Tags are immutable, so pushing the same commit twice would fail.
+      - id: image
+        name: Look for an image of this commit
+        run: |
+          if aws ecr describe-images --repository-name "$PROJECT" --image-ids imageTag="$GITHUB_SHA" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.image.outputs.exists == 'false'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push the image
+        if: steps.image.outputs.exists == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          provenance: false # one plain image per release, so "keep the last 5" counts releases
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.PROJECT }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - uses: hashicorp/setup-terraform@v3
-      - run: terraform -chdir=infra init && terraform -chdir=infra apply -auto-approve
+        with:
+          terraform_wrapper: false # it would add text to `terraform output -raw`
+
+      - name: Apply infra/
+        env:
+          TF_VAR_image_tag: ${{ github.sha }}
+          TF_VAR_awake: ${{ inputs.awake }}
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          terraform -chdir=infra init -input=false -backend-config="bucket=$PROJECT-tfstate-$account"
+          terraform -chdir=infra apply -input=false -auto-approve
+
+      - name: Publish the demo page
+        run: |
+          bucket=$(terraform -chdir=infra output -raw site_bucket)
+          distribution=$(terraform -chdir=infra output -raw distribution_id)
+          aws s3 sync site "s3://$bucket" --delete --cache-control "public, max-age=300" --only-show-errors
+          invalidation=$(aws cloudfront create-invalidation --distribution-id "$distribution" --paths "/*" --query Invalidation.Id --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$distribution" --id "$invalidation"
+
+      - name: Check the live address
+        env:
+          AWAKE: ${{ inputs.awake }}
+        run: |
+          url=$(terraform -chdir=infra output -raw url)
+          curl -fsS --retry 10 --retry-delay 10 --retry-all-errors "$url/" | grep -q "<title>10-K Analyst</title>"
+          if [ "$AWAKE" = "true" ]; then
+            curl -fsS --retry 20 --retry-delay 15 --retry-all-errors "$url/readyz"
+          fi
+          echo "Deployed \`${GITHUB_SHA::7}\` to $url (awake: $AWAKE)" >> "$GITHUB_STEP_SUMMARY"

@@ -127,7 +127,8 @@ migrations/              Alembic, hand-written
 site/                    The demo page: plain HTML, CSS and JavaScript, no build step
 eval/                    dataset.jsonl (golden set), retrieval_metrics.py, run_ragas.py
 docs/decisions.md        Every decision with the numbers behind it, newest first
-scripts/                 lock_corpus.py, ollama-serve.sh
+infra/                   Terraform for AWS: see infra/README.md to deploy, sleep and wake
+scripts/                 lock_corpus.py, ollama-serve.sh, aws_ingest.py, demo page data
 data/corpus.yaml         Locked list of filings with checksums
 ```
 
