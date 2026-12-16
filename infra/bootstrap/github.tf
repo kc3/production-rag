@@ -5,13 +5,14 @@ locals {
   github_owner = split("/", var.github_repository)[0]
   github_name  = split("/", var.github_repository)[1]
 
-  # Exact match: this repository (by ID, so a recreated or renamed one does not
-  # qualify) and only jobs that run in the protected environment.
-  github_subject = join("", [
+  # By ID, so a recreated or renamed repository does not qualify.
+  github_repository_subject = join("", [
     "repo:${local.github_owner}@${var.github_owner_id}",
     "/${local.github_name}@${var.github_repository_id}",
-    ":environment:${var.github_environment}",
   ])
+
+  # Exact match: only jobs that run in the protected environment may deploy.
+  github_subject = "${local.github_repository_subject}:environment:${var.github_environment}"
 }
 
 # One per AWS account and shared by every repository that deploys to it, so this

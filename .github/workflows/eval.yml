@@ -1,21 +1,112 @@
 name: eval
-# Manual until Week 5 gives CI Bedrock credentials (OIDC role) and an indexed RDS.
-# Then add:  pull_request: { paths: ["src/rag_app/**", "eval/**"] }
+
+# Scores a pull request on the 50 golden questions and compares it with
+# eval/baseline.json. Runs only when someone adds the `run-eval` label, because each run
+# takes about half an hour and costs a few dollars in model calls. The label is removed
+# at the end; add it again to score newer commits. Can also be started from the Actions tab.
+#
+# The index is built here from the pull request's own code, in a throwaway database, so
+# chunking changes are scored too and the AWS stack can stay asleep.
 on:
+  pull_request:
+    types: [labeled]
   workflow_dispatch:
+
 permissions:
   contents: read
-  pull-requests: write
+
+# Adding the label again restarts the run. Other labels get a group of their own, so they
+# do not cancel it.
+concurrency:
+  group: eval-${{ github.event.pull_request.number || github.ref }}-${{ github.event.label.name || 'manual' }}
+  cancel-in-progress: true
+
 jobs:
   ragas:
+    # Not for forks: GitHub gives them neither the secret nor an OIDC token.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'run-eval' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 110 # the AWS credentials last two hours
+    environment:
+      name: eval
+      deployment: false # only for its secret and OIDC subject; nothing is deployed
+    permissions:
+      contents: read
+      id-token: write # OIDC, no stored AWS keys
+      pull-requests: write # the comment, and removing the label
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_USER: rag, POSTGRES_PASSWORD: rag, POSTGRES_DB: rag }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U rag -d rag"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AWS_REGION: us-east-1
+      DATABASE_URL: postgresql://rag:rag@localhost:5432/rag
+      RAGAS_DO_NOT_TRACK: "true"
+      # Sent to SEC.gov only if the pull request adds a filing that is not stored yet.
+      SEC_CONTACT: production-rag CI kc3@users.noreply.github.com
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12", cache: pip }
-      - run: pip install -e ".[dev]"
-      - run: python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json --pipeline rag
-      - run: python eval/check_regression.py --baseline eval/baseline.json --results eval/results.json --markdown eval/regression.md
-      - if: always() && github.event_name == 'pull_request'
-        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          persist-credentials: false
+
+      # The locked versions. Actions from outside GitHub and AWS are pinned to a commit.
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          uv sync --locked --extra dev
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          role-duration-seconds: 7200
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Copy the stored filings
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          aws s3 sync "s3://production-rag-raw-$account/raw" data/raw --only-show-errors
+
+      - name: Build the index
+        run: |
+          alembic upgrade head
+          python -m rag_app.ingest.edgar
+          python -m rag_app.ingest.chunking
+          python -m rag_app.ingest.embed
+
+      - name: Answer and score the golden questions
+        run: python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json --pipeline rag
+
+      - name: Compare with the baseline
+        run: python eval/check_regression.py --baseline eval/baseline.json --results eval/results.json --markdown eval/regression.md
+
+      - name: Keep the answers and scores
+        if: ${{ !cancelled() && hashFiles('eval/results.json') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            eval/results.json
+            eval/results.detail.jsonl
+
+      - name: Comment on the pull request
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && hashFiles('eval/regression.md') != '' }}
+        uses: marocchino/sticky-pull-request-comment@773744901bac0e8cbb5a0dc842800d45e9b2b405 # v2
         with: { path: eval/regression.md }
+
+      - name: Remove the label
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/run-eval"

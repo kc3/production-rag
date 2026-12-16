@@ -4,7 +4,7 @@ Terraform for one AWS account, in two stacks that share a state bucket.
 
 | Stack | Holds | Applied by |
 | --- | --- | --- |
-| `bootstrap/` | State bucket, ECR repository, monthly budget, deploy role and its permissions boundary | An administrator, by hand, rarely |
+| `bootstrap/` | State bucket, ECR repository, monthly budget, eval role, deploy role and its permissions boundary | An administrator, by hand, rarely |
 | `.` (this folder) | Network, load balancer, ECS service, database, secrets | `.github/workflows/deploy.yml`, as the deploy role |
 
 The split exists because a deploy needs the state bucket, the role and the image
@@ -113,6 +113,11 @@ shows the prefix in use.
 The deploy role can create IAM roles only if they are named `production-rag-app-*`
 and carry the `production-rag-app-boundary` permissions boundary.
 
+The `eval` workflow runs code from open pull requests, so it has a role of its own,
+`production-rag-eval`, for the `eval` environment only. It can call the four models it
+needs and read the stored filings, nothing else. Its ARN is the `AWS_ROLE_ARN` secret of
+that environment.
+
 ## Bootstrap
 
 Needs Terraform 1.11 or later and administrator credentials in the environment.
@@ -128,11 +133,12 @@ terraform -chdir=infra/bootstrap import aws_s3_bucket.state $STATE_BUCKET
 echo 'alert_email = "you@example.com"' > infra/bootstrap/terraform.tfvars
 terraform -chdir=infra/bootstrap apply
 terraform -chdir=infra/bootstrap output -raw deploy_role_arn | gh secret set AWS_ROLE_ARN --env prod
+terraform -chdir=infra/bootstrap output -raw eval_role_arn | gh secret set AWS_ROLE_ARN --env eval
 ```
 
-The bucket is created first because it stores this stack's own state. The role ARN is
+The bucket is created first because it stores this stack's own state. A role ARN is
 not a credential, but it contains the account ID and this repository's workflow logs
-are public, so it is stored as a secret of the `prod` environment, which GitHub masks.
+are public, so each is stored as a secret of its environment, which GitHub masks.
 
 GitHub's OIDC provider must already exist. An account can hold only one, shared by
 every repository that deploys to it, so this stack looks it up and does not manage

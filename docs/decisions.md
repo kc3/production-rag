@@ -4,6 +4,29 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-16 · Eval gate in CI: started by a label, on an index built from the branch
+
+**Chosen:** adding the `run-eval` label to a pull request scores it on all 50 questions,
+comments with the comparison and fails the check on a regression. The job builds the
+index from the branch's own code in a temporary Postgres, and removes the label at the
+end, so it can be added again after more commits.
+
+- **Its own role.** The job runs code nobody has reviewed yet. `production-rag-eval` can
+  call the four models and read the stored filings; it cannot deploy or write anything.
+  Forks get no token at all.
+- **Locked dependencies** (`uv.lock`), because a different Ragas version can move the
+  scores without any change to the pipeline.
+
+**Instead of:**
+- *Running on every push that touches the pipeline.* Nobody could forget it, but each run
+  takes about half an hour and a few dollars.
+- *Using the AWS database.* It would have to be awake, it is not reachable from GitHub,
+  and changes to chunking would not be scored.
+
+**Watch:** the check is not required for merging, so a regression can get through if the
+label is forgotten. The result belongs to the commit it ran on: a later push is unscored
+until the label is added again.
+
 ## 2026-12-16 · Start and stop the database with a script, not `aws_rds_instance_state`
 
 **Found:** the first `make wake` failed with "unexpected state 'stopped'". Before changing
