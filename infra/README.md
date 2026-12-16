@@ -37,7 +37,26 @@ flowchart LR
 | `storage.tf` | Buckets for raw filings and the demo page |
 | `iam.tf` | Roles for starting tasks, running the app and the schedule |
 
+### Deploying
+
+Run the `deploy` workflow from `main`. It needs a green CI run on the commit and an
+approval in the `prod` environment. It builds an ARM image tagged with the commit SHA,
+applies this folder, publishes `site/` and checks the live address. The first run takes
+longest, because it creates the database and the CDN.
+
+A new database is empty. Load the filings once, and again after changing the corpus or
+the chunking. This runs the ingest steps as a task inside the VPC and prints its log:
+
+```bash
+SEC_CONTACT="Your Name you@example.com" make ingest
+```
+
 ### Sleep and wake
+
+`make sleep` and `make wake` do this locally with administrator credentials; the
+`deploy` workflow does the same through its `awake` option. `make status` shows the
+address and the state.
+
 
 `awake = false` deletes the load balancer and the service and stops the database. The
 URL, the page, the data and the index stay.
