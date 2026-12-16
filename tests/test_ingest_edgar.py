@@ -69,6 +69,38 @@ def test_fetch_downloads_validates_and_skips_when_checksum_matches(tmp_path):
     assert len(calls) == 1  # second call served from the store
 
 
+def served(day, body=BODY):
+    """The page as SEC.gov serves it: with a script tag whose address changes."""
+    tag = f'<script type="text/javascript"  src="/{day}/kY04"></script>'.encode()
+    return body.replace(b"</html>", b"</body></html>\n").replace(
+        b"</body>", tag + b"</body>"
+    )
+
+
+def test_the_script_sec_gov_adds_does_not_change_the_checksum(tmp_path):
+    store = edgar.LocalStore(tmp_path)
+    digest, _ = edgar.fetch_filing(filing(), store, lambda url: served("monday"))
+    saved = tmp_path / "MSFT/2025/10-K.htm"
+    assert b"<script" not in saved.read_bytes()
+
+    # Another day's tag: same filing, downloaded again or already stored with the tag.
+    locked = filing(sha=digest)
+    saved.unlink()
+    assert edgar.fetch_filing(locked, store, lambda url: served("friday"))[1] is True
+    saved.write_bytes(served("sunday"))
+    assert edgar.fetch_filing(locked, store, lambda url: b"unused")[1] is False
+
+
+def test_only_that_tag_in_that_place_is_removed():
+    page = served("monday")
+    for other in (
+        page.replace(b"/monday/kY04", b"https://example.com/x.js"),
+        page.replace(b"</script></body>", b"alert(1)</script></body>"),
+        page.replace(b"</script></body>", b"</script><p>restated</p></body>"),
+    ):
+        assert edgar.strip_injected_script(other) == other
+
+
 def test_fetch_rejects_checksum_drift_and_non_10k(tmp_path):
     store = edgar.LocalStore(tmp_path)
     with pytest.raises(edgar.IngestError, match="differ from the locked checksum"):
