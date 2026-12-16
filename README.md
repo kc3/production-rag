@@ -124,6 +124,8 @@ All 50 questions, answered by Claude Haiku 4.5. Claude Sonnet 4.6 judges the Rag
 
 `eval/check_regression.py` compares a run with `eval/baseline.json` and fails if any of 8 metrics is missing or more than 0.03 below it. Rerunning the same commit moved no metric by more than 0.008. Passing the model one passage instead of six fails 6 of the 8.
 
+Adding the `run-eval` label to a pull request runs this gate in CI: it builds the index from the branch's own code in a temporary database, scores all 50 questions and comments with the result. A run takes about half an hour and a few dollars, so it is started on purpose, not on every push.
+
 ## Run it locally
 
 Needs Docker, Python 3.12, [uv](https://docs.astral.sh/uv/), and AWS credentials with Bedrock access (or [Ollama](docs/ollama.md) for a fully local setup).
@@ -215,7 +217,7 @@ The main ones. [docs/decisions.md](docs/decisions.md) has all of them, with the 
 - **Retrieval metrics**: `python eval/retrieval_metrics.py --retriever {pgvector,keyword,hybrid,naive} --filters {none,extracted,oracle} [--rerank SPEC] [--no-per-entity] --record`
 - **End-to-end**: `python eval/run_ragas.py --dataset eval/dataset.jsonl --out eval/results.json --pipeline rag` (`--no-ragas` for refusal and citation checks only, without the judge)
 - **Abstain calibration**: `python -m rag_app.generation.chain --calibrate` prints the top reranker score per golden question.
-- **CI**: `ruff`, `mypy`, the migrations and `pytest` against a real Postgres on every push. The Ragas gate (`eval.yml`) is started by hand.
+- **CI**: `ruff`, `mypy`, the migrations and `pytest` against a real Postgres on every push. The regression gate (`eval.yml`) runs when a pull request gets the `run-eval` label.
 
 ## Limits
 

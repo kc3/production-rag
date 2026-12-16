@@ -33,6 +33,12 @@ variable "github_environment" {
   default     = "prod"
 }
 
+variable "github_eval_environment" {
+  description = "GitHub environment whose jobs may assume the eval role."
+  type        = string
+  default     = "eval"
+}
+
 # No default, so the budget cannot be created without a recipient. Set it in
 # terraform.tfvars, which is git-ignored.
 variable "alert_email" {

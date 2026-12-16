@@ -3,6 +3,11 @@ output "deploy_role_arn" {
   value       = aws_iam_role.deploy.arn
 }
 
+output "eval_role_arn" {
+  description = "Set as the AWS_ROLE_ARN secret of the eval GitHub environment."
+  value       = aws_iam_role.eval.arn
+}
+
 output "state_bucket" {
   value = aws_s3_bucket.state.bucket
 }
