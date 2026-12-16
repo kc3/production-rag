@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<title>10-K Analyst</title>
+<meta name="description" content="Ask questions about the annual reports of ten large US companies. Answers cite the filings they come from.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23d9ecdf'/%3E%3Crect y='6' width='16' height='5' fill='%23ffe14d'/%3E%3C/svg%3E">
+<link rel="preload" href="fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>10-K Analyst</h1>
+  <p>Ask about the annual reports of ten large US companies. Each answer cites the filings it used. If they don’t contain the answer, it says so.</p>
+</header>
+
+<main>
+  <section class="desk" aria-label="Ask a question">
+    <p id="status" class="status" role="status" hidden></p>
+
+    <form id="ask">
+      <label for="question">Your question</label>
+      <textarea id="question" rows="2" minlength="3" maxlength="1000" required placeholder="Name a company and a year for the best answer"></textarea>
+      <button id="submit" type="submit">Ask</button>
+    </form>
+
+    <div class="examples">
+      <h2 id="examples-title">Or try one of these</h2>
+      <ul id="examples" aria-labelledby="examples-title"></ul>
+    </div>
+
+    <article id="result" hidden>
+      <h2 id="asked"></h2>
+      <p id="progress" class="progress" role="status"></p>
+      <div id="answer" class="answer"></div>
+      <p id="explain" class="explain" hidden></p>
+      <div id="sources" hidden>
+        <h3>Filings cited</h3>
+        <ol id="cited"></ol>
+        <details id="also" hidden>
+          <summary></summary>
+          <ol id="read"></ol>
+        </details>
+      </div>
+      <p id="meta" class="meta" hidden></p>
+      <div id="feedback" class="feedback" hidden>
+        <span>Is this answer right?</span>
+        <button type="button" data-rating="1">Yes</button>
+        <button type="button" data-rating="-1">No</button>
+        <span id="thanks" role="status"></span>
+      </div>
+    </article>
+  </section>
+
+  <section class="ledger" aria-labelledby="ledger-title">
+    <h2 id="ledger-title">The 30 filings it can read</h2>
+    <p id="ledger-note">Each date is a fiscal year end and opens the filing on SEC.gov.</p>
+    <table>
+      <thead>
+        <tr id="years"><th scope="col">Company</th></tr>
+      </thead>
+      <tbody id="companies"></tbody>
+    </table>
+    <p class="key" aria-hidden="true"><span class="k-read">Read</span><span class="k-cited">Cited</span></p>
+  </section>
+</main>
+
+<footer>
+  <p>Covers the business, risk factor and management discussion sections only, not the full financial statements. Answers can be wrong, so check the filing. Not investment advice.</p>
+  <p>Questions are stored to improve the demo. Please don’t enter personal information. <a href="https://github.com/kc3/production-rag">Source code and evaluation results</a></p>
+</footer>
+<noscript><p class="status">This page needs JavaScript to ask questions.</p></noscript>
+</body>
+</html>

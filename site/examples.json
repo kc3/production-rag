@@ -1,0 +1,276 @@
+[
+  {
+    "question": "How did Meta's headcount growth change between 2024 and 2025?",
+    "answer": {
+      "text": "Meta's headcount growth slowed between 2024 and 2025. In 2024, headcount increased by 10% year-over-year [1], while in 2025, headcount increased by 6% year-over-year [2]. This represents a decline of 4 percentage points in the year-over-year growth rate.",
+      "refused": false,
+      "reason": null,
+      "passages": [
+        {
+          "n": 1,
+          "chunk_id": 2640,
+          "ticker": "META",
+          "fiscal_year": 2024,
+          "item": "7",
+          "heading": "Consolidated and Segment Results",
+          "score": 0.86331123
+        },
+        {
+          "n": 2,
+          "chunk_id": 2772,
+          "ticker": "META",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Consolidated and Segment Results",
+          "score": 0.9229352
+        },
+        {
+          "n": 3,
+          "chunk_id": 2562,
+          "ticker": "META",
+          "fiscal_year": 2024,
+          "item": "1",
+          "heading": "Human Capital",
+          "score": 0.77405477
+        },
+        {
+          "n": 4,
+          "chunk_id": 2795,
+          "ticker": "META",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Research and development",
+          "score": 0.9041187
+        },
+        {
+          "n": 5,
+          "chunk_id": 2664,
+          "ticker": "META",
+          "fiscal_year": 2024,
+          "item": "7",
+          "heading": "Research and development",
+          "score": 0.70067
+        },
+        {
+          "n": 6,
+          "chunk_id": 2693,
+          "ticker": "META",
+          "fiscal_year": 2025,
+          "item": "1",
+          "heading": "Human Capital",
+          "score": 0.8858788
+        }
+      ],
+      "cited": [
+        1,
+        2
+      ]
+    },
+    "recorded_on": "2026-12-16"
+  },
+  {
+    "question": "Which grew faster in 2025, AWS or Google Cloud?",
+    "answer": {
+      "text": "Google Cloud grew faster in 2025. Google Cloud revenues increased 36% from 2024 to 2025 [2], while AWS sales increased 20% in 2025 compared to the prior year [1].",
+      "refused": false,
+      "reason": null,
+      "passages": [
+        {
+          "n": 1,
+          "item": "7",
+          "score": 0.37917203,
+          "ticker": "AMZN",
+          "heading": "Net Sales",
+          "chunk_id": 358,
+          "fiscal_year": 2025
+        },
+        {
+          "n": 2,
+          "item": "7",
+          "score": 0.6932451,
+          "ticker": "GOOGL",
+          "heading": "Google Cloud",
+          "chunk_id": 1008,
+          "fiscal_year": 2025
+        },
+        {
+          "n": 3,
+          "item": "7",
+          "score": 0.23672834,
+          "ticker": "AMZN",
+          "heading": "Operating Income",
+          "chunk_id": 365,
+          "fiscal_year": 2025
+        },
+        {
+          "n": 4,
+          "item": "7",
+          "score": 0.4135014,
+          "ticker": "GOOGL",
+          "heading": "Segment Profitability",
+          "chunk_id": 1016,
+          "fiscal_year": 2025
+        },
+        {
+          "n": 5,
+          "item": "7",
+          "score": 0.19415417,
+          "ticker": "AMZN",
+          "heading": "Net Sales",
+          "chunk_id": 357,
+          "fiscal_year": 2025
+        },
+        {
+          "n": 6,
+          "item": "7",
+          "score": 0.4054258,
+          "ticker": "GOOGL",
+          "heading": "Executive Overview",
+          "chunk_id": 1002,
+          "fiscal_year": 2025
+        }
+      ],
+      "cited": [
+        2,
+        1
+      ]
+    },
+    "recorded_on": "2026-12-16"
+  },
+  {
+    "question": "What was NVIDIA's total revenue for fiscal year 2025, and how much did it grow?",
+    "answer": {
+      "text": "NVIDIA's total revenue for fiscal year 2025 was $130.5 billion, up 114% from a year ago [1]. More specifically, revenue was $130,497 million for the year ended January 26, 2025, compared to $60,922 million for the year ended January 28, 2024 [2].",
+      "refused": false,
+      "reason": null,
+      "passages": [
+        {
+          "n": 1,
+          "chunk_id": 3377,
+          "ticker": "NVDA",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Fiscal Year 2025 Summary",
+          "score": 0.95885104
+        },
+        {
+          "n": 2,
+          "chunk_id": 3376,
+          "ticker": "NVDA",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Fiscal Year 2025 Summary",
+          "score": 0.9568646
+        },
+        {
+          "n": 3,
+          "chunk_id": 3385,
+          "ticker": "NVDA",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Reportable Segments",
+          "score": 0.918838
+        },
+        {
+          "n": 4,
+          "chunk_id": 3386,
+          "ticker": "NVDA",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Operating Income by Reportable Segments",
+          "score": 0.90432173
+        },
+        {
+          "n": 5,
+          "chunk_id": 3384,
+          "ticker": "NVDA",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Results of Operations",
+          "score": 0.8820324
+        },
+        {
+          "n": 6,
+          "chunk_id": 3387,
+          "ticker": "NVDA",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Compute & Networking revenue",
+          "score": 0.8763069
+        }
+      ],
+      "cited": [
+        1,
+        2
+      ]
+    },
+    "recorded_on": "2026-12-16"
+  },
+  {
+    "question": "How many iPhone units did Apple sell in fiscal year 2025?",
+    "note": "the filings don’t say",
+    "answer": {
+      "text": "Not found in the filings.",
+      "refused": true,
+      "reason": "model",
+      "passages": [
+        {
+          "n": 1,
+          "chunk_id": 156,
+          "ticker": "AAPL",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Rest of Asia Pacific",
+          "score": 0.750937
+        },
+        {
+          "n": 2,
+          "chunk_id": 154,
+          "ticker": "AAPL",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Segment Operating Performance",
+          "score": 0.50886196
+        },
+        {
+          "n": 3,
+          "chunk_id": 151,
+          "ticker": "AAPL",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": null,
+          "score": 0.44145688
+        },
+        {
+          "n": 4,
+          "chunk_id": 157,
+          "ticker": "AAPL",
+          "fiscal_year": 2025,
+          "item": "7",
+          "heading": "Products and Services Performance",
+          "score": 0.3420444
+        },
+        {
+          "n": 5,
+          "chunk_id": 114,
+          "ticker": "AAPL",
+          "fiscal_year": 2025,
+          "item": "1",
+          "heading": "Company Background",
+          "score": 0.3367895
+        },
+        {
+          "n": 6,
+          "chunk_id": 118,
+          "ticker": "AAPL",
+          "fiscal_year": 2025,
+          "item": "1",
+          "heading": "Markets and Distribution",
+          "score": 0.32895017
+        }
+      ],
+      "cited": []
+    },
+    "recorded_on": "2026-12-16"
+  }
+]

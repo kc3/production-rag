@@ -4,6 +4,24 @@ Short entries, newest first: what was chosen, what it was weighed against, and t
 evidence. Longer rationale for the original design is in the README's
 "Design decisions" table.
 
+## 2026-12-16 · Demo page: static files, with recorded answers while asleep
+
+**Chosen:** plain HTML, CSS and JavaScript in `site/`, with no framework or build step,
+served from S3 at the same address as the API. A table of all 30 filings marks the ones
+read and cited for each answer and links to them on SEC.gov.
+
+- **Recorded answers while the API sleeps.** The example questions then show real
+  answers saved by `scripts/record_examples.py`, labelled with their date, so a link
+  opened at the wrong time still shows what the system does.
+- **Model output is only ever inserted as text**, never as HTML, and the page's
+  Content-Security-Policy allows scripts only from its own address.
+
+**Instead of:**
+- *Serving the page from the API.* It would disappear whenever the stack sleeps. The API
+  can serve it for local work (`RAG_SITE_DIR=site`).
+- *A React app.* One form and one answer do not need it, and it adds dependencies to
+  audit.
+
 ## 2026-12-15 · Open demo: a site-wide daily limit instead of an API key
 
 **Chosen:** the public demo needs no key. A limit of 500 questions per UTC day covers

@@ -1,0 +1,212 @@
+[
+  {
+    "ticker": "AAPL",
+    "name": "Apple",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-09-30",
+        "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019323000106/aapl-20230930.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-09-28",
+        "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl-20240928.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-09-27",
+        "url": "https://www.sec.gov/Archives/edgar/data/320193/000032019325000079/aapl-20250927.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "MSFT",
+    "name": "Microsoft",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-06-30",
+        "url": "https://www.sec.gov/Archives/edgar/data/789019/000095017023035122/msft-20230630.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-06-30",
+        "url": "https://www.sec.gov/Archives/edgar/data/789019/000095017024087843/msft-20240630.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-06-30",
+        "url": "https://www.sec.gov/Archives/edgar/data/789019/000095017025100235/msft-20250630.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "NVDA",
+    "name": "NVIDIA",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-01-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581023000017/nvda-20230129.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-01-28",
+        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581024000029/nvda-20240128.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-01-26",
+        "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "AMZN",
+    "name": "Amazon",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872424000008/amzn-20231231.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872425000004/amzn-20241231.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1018724/000101872426000004/amzn-20251231.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "GOOGL",
+    "name": "Alphabet",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204424000022/goog-20231231.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204425000014/goog-20241231.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1652044/000165204426000018/goog-20251231.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "META",
+    "name": "Meta",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1326801/000132680124000012/meta-20231231.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1326801/000132680125000017/meta-20241231.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/1326801/000162828026003942/meta-20251231.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "JPM",
+    "name": "JPMorganChase",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/19617/000001961724000225/jpm-20231231.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/19617/000001961725000270/jpm-20241231.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/19617/000162828026008131/jpm-20251231.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "JNJ",
+    "name": "Johnson & Johnson",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/200406/000020040624000013/jnj-20231231.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-12-29",
+        "url": "https://www.sec.gov/Archives/edgar/data/200406/000020040625000038/jnj-20241229.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-12-28",
+        "url": "https://www.sec.gov/Archives/edgar/data/200406/000020040626000016/jnj-20251228.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "CVX",
+    "name": "Chevron",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/93410/000009341024000013/cvx-20231231.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/93410/000009341025000009/cvx-20241231.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-12-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/93410/000009341026000078/cvx-20251231.htm"
+      }
+    ]
+  },
+  {
+    "ticker": "WMT",
+    "name": "Walmart",
+    "filings": [
+      {
+        "year": 2023,
+        "period_end": "2023-01-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/104169/000010416923000020/wmt-20230131.htm"
+      },
+      {
+        "year": 2024,
+        "period_end": "2024-01-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/104169/000010416924000056/wmt-20240131.htm"
+      },
+      {
+        "year": 2025,
+        "period_end": "2025-01-31",
+        "url": "https://www.sec.gov/Archives/edgar/data/104169/000010416925000021/wmt-20250131.htm"
+      }
+    ]
+  }
+]
